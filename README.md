@@ -164,7 +164,7 @@ Your platform team has onboarded the repos. Your whole setup is one command.
 
 ### Onboard repos as the platform team
 
-1. Provision the shared instance once. SpannerCG runs on a Spanner Enterprise edition instance that autoscales between 1 and 3 nodes:
+1. Provision the shared instance once. SpannerCG runs on a Spanner Enterprise edition instance that autoscales between 1 and 3 nodes (to provision the instance, catalog database, IAM, keyless CI, and an optional scheduled sync job with Terraform instead, see [Deploy SpannerCG with Terraform](terraform/README.md)):
 
    ```bash
    gcloud auth application-default login
@@ -414,6 +414,7 @@ The quick start above covers the main path. The guides cover the rest:
 - [Manage repos on the shared instance](repo-management.md): onboarding many repos, syncing from CI, dropping and re-adding a repo, the live dashboard, and troubleshooting. For the platform team.
 - [Use SpannerCG with your AI agent](using-spannercg.md): agent configuration, questions across repos, code search in the dashboard, and troubleshooting. For every engineer.
 - [SCIP build recipes](docs/examples/scip-build-recipes/README.md): how to build compiler-exact index artifacts in CI for each language.
+- [Deploy SpannerCG with Terraform](terraform/README.md): Infrastructure as Code for the shared Enterprise instance, catalog database, optional pre-created repo databases, IAM, keyless CI (Workload Identity Federation), and an optional Cloud Run + Cloud Scheduler sync job. For the platform team.
 
 ## Language support
 
