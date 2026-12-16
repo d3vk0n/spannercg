@@ -92,7 +92,7 @@ sync_verbose       = false # Set true for `[hydrate-timing]` / `[push-timing]` l
 # sync_schedule           = "*/30 * * * *"
 # sync_git_token_secret_id = "github-readonly-pat" # Secret Manager ID for private repos
 # sync_spannercg_package  = "@google-cloud/spannercg" # npm package installed per task
-# sync_spannercg_version  = "0.1.18"                  # 0.1.17+; re-publish repos after changing (README)
+# sync_spannercg_version  = "0.1.19"                  # 0.1.17+; re-publish repos after changing (README)
 # sync_targets = [
 #   {
 #     repo_id       = "acme/payments-service"

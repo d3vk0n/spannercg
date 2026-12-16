@@ -406,7 +406,7 @@ variable "sync_spannercg_package" {
 variable "sync_spannercg_version" {
   description = "Exact `sync_spannercg_package` version installed when `sync_install_cli_at_runtime = true` (0.1.17 or later; re-publish graphs after changing it)."
   type        = string
-  default     = "0.1.18"
+  default     = "0.1.19"
 }
 
 variable "sync_cpu" {

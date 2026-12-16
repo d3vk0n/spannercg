@@ -578,11 +578,11 @@ variable "sync_spannercg_package" {
 variable "sync_spannercg_version" {
   description = "Exact `sync_spannercg_package` version installed when `sync_install_cli_at_runtime = true` (0.1.17 or later). Do not change this on a deployment that already holds graphs without re-publishing them (see README: Upgrading the CLI version)."
   type        = string
-  default     = "0.1.18"
+  default     = "0.1.19"
 
   validation {
     condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$", var.sync_spannercg_version))
-    error_message = "sync_spannercg_version must be an exact semantic version (e.g. `0.1.18`)."
+    error_message = "sync_spannercg_version must be an exact semantic version (e.g. `0.1.19`)."
   }
 }
 

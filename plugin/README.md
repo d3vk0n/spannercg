@@ -48,7 +48,7 @@ After installing the plugin, ask your agent to **"Set up SpannerCG"** (or invoke
 You can also run setup directly from your terminal (recommended in sandboxed environments like Codex):
 
 ```bash
-npx -y @google-cloud/spannercg@0.1.18 connect
+npx -y @google-cloud/spannercg@0.1.19 connect
 ```
 
 SpannerCG hot-reloads `~/.config/spannercg/config.json` automatically — no agent restart is required after connecting.
