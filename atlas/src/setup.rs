@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
@@ -205,6 +205,21 @@ pub fn agents() -> Value {
     v
 }
 pub fn agent(name: &str, enable: bool) -> R {
+    match name {
+        "codex" | "cursor" | "claude" => {
+            let dir = home().join(format!(".{name}"));
+            let rules = match name {
+                "codex" => Some("AGENTS.md"),
+                "claude" => Some("CLAUDE.md"),
+                _ => None,
+            };
+            crate::skills::connect(&dir, rules, enable, || configure_agent(name, enable))
+        }
+        "dsh" => configure_agent(name, enable),
+        _ => Err("Unknown agent".into()),
+    }
+}
+fn configure_agent(name: &str, enable: bool) -> R {
     let bin = if exe().is_file() {
         exe()
     } else {
@@ -574,7 +589,7 @@ pub fn cli(args: &[String], cwd: &Path) -> R {
         "dashboard" => dashboard()?,
         "--version" | "version" => println!("{}", env!("CARGO_PKG_VERSION")),
         _ => println!(
-            "Atlas 0.4 • install [--no-dsh] | init [path] | sync [path] | remove [path] | status | doctor | dashboard | connect/disconnect dsh|codex|claude|cursor | update | uninstall | serve | mcp"
+            "Atlas {} • install [--no-dsh] | init [path] | sync [path] | remove [path] | status | doctor | dashboard | connect/disconnect dsh|codex|claude|cursor | update | uninstall | serve | mcp", env!("CARGO_PKG_VERSION")
         ),
     }
     Ok(())

@@ -28,14 +28,14 @@ Check **Statistics** for activity. In the graph, search by meaning or symbol nam
 
 ## Install from an archive on Apple Silicon
 
-If you already have the native archive, run these commands from its directory.
+Download the [Atlas release](https://github.com/d3vk0n/spannercg/releases/tag/atlas-0.6.0) for your platform and verify it against SHA256SUMS. For Apple Silicon, run these commands in the download directory.
 
 ```sh
 tar -xzf atlas-0.6.0-darwin-arm64.tar.gz
 ./atlas install
 ```
 
-For the darwin-arm64 npm archive, use Node.js 22.19+ and npm.
+For the multi-platform npm archive, use Node.js 22.19+ and npm.
 
 ```sh
 npx --yes --package=./dsh-atlas-local-0.6.0.tgz atlas install

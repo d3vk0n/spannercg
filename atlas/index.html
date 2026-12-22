@@ -55,7 +55,7 @@ button:disabled{opacity:.55;cursor:default}
 <div id="choices"></div>
 <div class="item"><span id="current"></span><button id="modelSave">Применить</button></div>
 <p id="modelProgress" role="status"></p></div>
-<div id="agents" class="panel" hidden><h2>Подключение через MCP</h2><p>После изменения настроек перезапусти агент. Для Codex и Claude Code требуется доступная в PATH команда CLI.</p><div id="integrations"></div><h3>Первый запрос</h3><pre>Найди точку входа проекта и покажи, кто её вызывает.</pre><p>Команда для других клиентов stdio</p><pre id="command"></pre></div>
+<div id="agents" class="panel" hidden><h2>Подключение через MCP</h2><p>При подключении автоматически установятся навыки atlas-code и atlas-review. Перезапусти агент после подключения. Для Codex и Claude Code требуется доступная в PATH команда CLI.</p><div id="integrations"></div><h3>Первый запрос</h3><pre>Найди точку входа проекта и покажи, кто её вызывает.</pre><p>Команда для других клиентов stdio</p><pre id="command"></pre></div>
 <div id="skills" class="panel" hidden><h2>Навыки DeepSeek Harness</h2><p>Для подключённых проектов контекст подбирается без упоминания Atlas. В запрос к модели могут попасть пути файлов и имена символов. Подключение нового проекта требует подтверждения.</p><div id="skillRows"></div><p id="hookStatus"></p><p>После изменения навыков перезапусти Harness и начни новый чат. Инструкции хранятся в каталоге DeepSeek Harness.</p></div>
 <div id="analytics" class="panel" hidden><h2>Использование Atlas</h2><div id="resources"></div><h3>Производительность</h3><div id="perf" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px"></div><p id="estimate"></p><h3>Экономия контекста</h3>
 <div id="savings"><section>Все запросы<div id="globalSaving"></div></section>
@@ -97,7 +97,7 @@ const strings={
  "Выбор действует для всех проектов. При первом подключении Atlas скачает и проверит модель. Векторы пересчитаются в фоне.": "The selection applies to all projects. Atlas downloads and verifies missing models, then rebuilds vectors in the background.",
  "Применить": "Apply",
  "Подключение через MCP": "MCP connections",
- "После изменения настроек перезапусти агент. Для Codex и Claude Code требуется доступная в PATH команда CLI.": "Restart the agent after changing connections. Codex and Claude Code require their CLI on the service PATH.",
+ "При подключении автоматически установятся навыки atlas-code и atlas-review. Перезапусти агент после подключения. Для Codex и Claude Code требуется доступная в PATH команда CLI.": "Connecting automatically installs atlas-code and atlas-review. Restart the agent after connecting. Codex and Claude Code require their CLI on the service PATH.",
  "Первый запрос": "First prompt",
  "Найди точку входа проекта и покажи, кто её вызывает.": "Find the project entry point and show me its callers.",
  "Команда для других клиентов stdio": "Command for other stdio clients",
