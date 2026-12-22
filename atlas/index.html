@@ -24,6 +24,16 @@ table{width:100%;text-align:left;border-collapse:collapse;margin:24px 0}td,th{pa
 .choice a{color:#9abfff;font-size:13px}
 .choice small{color:#81ecc6}
 button:disabled{opacity:.55;cursor:default}
+#savings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:14px;margin-top:20px}
+#savings section{min-width:0;background:#192129;border:1px solid #293845;border-radius:12px;padding:18px}
+#savings select{width:100%;margin-bottom:10px}
+#savings b{display:block;color:#81ecc6;font-size:24px;margin:10px 0;font-variant-numeric:tabular-nums}
+.tokenRow{margin-top:16px;font-variant-numeric:tabular-nums}
+.tokenRow div{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.tokenRow span{font-weight:600;white-space:nowrap}
+.tokenTrack{height:10px;background:#303e4b;border-radius:6px;overflow:hidden;margin-top:6px}
+.tokenTrack i{background:#94b6ed;border-radius:inherit}
+.tokenRow:last-child i{background:#81ecc6}
 </style>
 <header><strong><b>◈</b> ATLAS</strong><select id="lang" aria-label="Язык / Language"><option value="ru">Русский</option><option value="en">English</option></select><select id="projects"></select><i id="stats"></i></header>
 <main><p id="scope"></p><div id="overview"></div><nav id="tabs">
@@ -47,7 +57,10 @@ button:disabled{opacity:.55;cursor:default}
 <p id="modelProgress" role="status"></p></div>
 <div id="agents" class="panel" hidden><h2>Подключение через MCP</h2><p>После изменения настроек перезапусти агент. Для Codex и Claude Code требуется доступная в PATH команда CLI.</p><div id="integrations"></div><h3>Первый запрос</h3><pre>Найди точку входа проекта и покажи, кто её вызывает.</pre><p>Команда для других клиентов stdio</p><pre id="command"></pre></div>
 <div id="skills" class="panel" hidden><h2>Навыки DeepSeek Harness</h2><p>Для подключённых проектов контекст подбирается без упоминания Atlas. В запрос к модели могут попасть пути файлов и имена символов. Подключение нового проекта требует подтверждения.</p><div id="skillRows"></div><p id="hookStatus"></p><p>После изменения навыков перезапусти Harness и начни новый чат. Инструкции хранятся в каталоге DeepSeek Harness.</p></div>
-<div id="analytics" class="panel" hidden><h2>Использование Atlas</h2><div id="resources"></div><p>Счётчики включают только ответы MCP. «Сокращено» показывает разницу между полным и ограниченным ответом по токенизатору DeepSeek V3.2. Это не оценка стоимости сессии.</p>
+<div id="analytics" class="panel" hidden><h2>Использование Atlas</h2><div id="resources"></div><h3>Экономия контекста</h3>
+<div id="savings"><section>Все запросы<div id="globalSaving"></div></section>
+<section id="projectCard"><label for="savingRoot">Проект</label><select id="savingRoot"></select><div id="projectSaving"></div></section></div>
+<p>История до начала учёта по проектам и запросы без проекта входят только в общий итог. «Сокращено» показывает разницу между полным и ограниченным ответом по токенизатору DeepSeek V3.2. Это не оценка стоимости сессии.</p>
 <table><thead><tr><th>Инструмент</th><th>Вызовы</th><th>Ошибки</th><th>Токены</th><th>Сокращено</th><th>Среднее, мс</th></tr></thead><tbody id="counts"></tbody></table>
 <button id="clear">Сбросить счётчики</button></div>
 <div id="settings" class="panel" hidden><h2>Индексация и контекст</h2><label>Исключить каталоги и файлы по имени через запятую<input id="exclude" placeholder="fixtures,generated,cache"></label><label>Максимальный размер файла, КиБ (16–4096)<input id="maxKiB" type="number" min="16" max="4096" required></label><label>Бюджет ответа MCP в токенах<input type="number" id="budget" min="64" max="32000" required></label><button id="prefs">Сохранить настройки</button><p>Диапазон от 64 до 32 000 токенов. Агент может задать бюджет для отдельного запроса. Для диагностики выполни atlas doctor.</p></div>
@@ -88,7 +101,10 @@ const strings={
  "Для подключённых проектов контекст подбирается без упоминания Atlas. В запрос к модели могут попасть пути файлов и имена символов. Подключение нового проекта требует подтверждения.": "Connected projects receive context without mentioning Atlas. File paths and symbol names may be sent to the model. New projects require confirmation.",
  "После изменения навыков перезапусти Harness и начни новый чат. Инструкции хранятся в каталоге DeepSeek Harness.": "Restart Harness and start a new chat after changing skills. Instructions are stored in the DeepSeek Harness directory.",
  "Использование Atlas": "Atlas usage",
- "Счётчики включают только ответы MCP. «Сокращено» показывает разницу между полным и ограниченным ответом по токенизатору DeepSeek V3.2. Это не оценка стоимости сессии.": "Only MCP responses are counted. Trimmed tokens are the difference between full and limited responses using the DeepSeek V3.2 tokenizer. This does not measure session costs.",
+ "Экономия контекста":"Context savings",
+ "Все запросы":"All requests",
+ "Проект":"Project",
+ "История до начала учёта по проектам и запросы без проекта входят только в общий итог. «Сокращено» показывает разницу между полным и ограниченным ответом по токенизатору DeepSeek V3.2. Это не оценка стоимости сессии.": "Earlier history and requests without a project only appear in the overall total. Trimmed tokens are the difference between full and limited responses using the DeepSeek V3.2 tokenizer. This does not measure session costs.",
  "Инструмент": "Tool",
  "Вызовы": "Calls",
  "Ошибки": "Errors",
@@ -320,6 +336,55 @@ function renderModels(s,force){
  $('searchMode').options[1].textContent=tr('По смыслу · ')+name
  updateButton()
 }
+function savingTotals(metrics,root){
+ let calls=0, tokens=0, saved=0
+ for(const tool of Object.values(metrics)){
+  const v=root?tool.projects?.[root]:tool
+  if(!v)continue
+  calls+=v.calls||0
+  tokens+=v.tokens||0
+  saved+=v.trimmed||0
+ }
+ return {calls,tokens,saved,ratio:saved/(tokens+saved||1)}
+}
+function renderSavings(s){
+ const select=$('savingRoot')
+ const locale=en?'en':'ru'
+ const fmt=n=>n.toLocaleString(locale)
+ function draw(id,root){
+  const {calls,tokens,saved,ratio}=savingTotals(s.metrics,root)
+  const percent=ratio.toLocaleString(locale,{style:'percent',maximumFractionDigits:2})
+  const full=tokens+saved
+  function bar(label,value){
+   const row=el('div','')
+   row.className='tokenRow'
+   const caption=el('div',label)
+   caption.append(el('span',fmt(value)+(en?' tokens':' ток.')))
+   const track=el('div','')
+   track.className='tokenTrack'
+   track.setAttribute('aria-hidden','true')
+   const fill=el('i','')
+   fill.style.width=(full?100*value/full:0)+'%'
+   track.append(fill)
+   row.append(caption,track)
+   return row
+  }
+  $(id).replaceChildren(el('b',(en?'Saved · ':'Сэкономлено · ')+fmt(saved)+(en?' tokens':' ток.')+' ('+percent+')'),
+   el('span',tr('Вызовы')+' · '+fmt(calls)),
+   bar(en?'Before trimming':'До сокращения',full),
+   bar(en?'Actually sent':'Передано фактически',tokens))
+ }
+ draw('globalSaving')
+ $('projectCard').hidden=!s.roots.length
+ if(!s.roots.length)return
+ if(select.length!==s.roots.length||s.roots.some((r,i)=>select.options[i].value!==r)){
+  const previous=select.value||$('projects').value
+  select.replaceChildren(...s.roots.map(r=>new Option(r,r)))
+  if(s.roots.includes(previous))select.value=previous
+ }
+ draw('projectSaving',select.value)
+}
+$('savingRoot').onchange=()=>renderSavings(state)
 async function refresh(force=false){
  const s=await (await fetch('/status')).json();state=s
  $('proposal').hidden=!s.pending;$('proposed').textContent=s.pending||''
@@ -347,6 +412,7 @@ async function refresh(force=false){
  }))
  $('hookStatus').textContent=s.skills.hook?(en?'Desktop request hook installed':'Обработчик запросов Desktop установлен'):(en?'Desktop request hook not installed locally':'Локальный обработчик запросов Desktop не установлен')
  $('resources').textContent='RAM '+Math.round(s.rss/1048576)+tr(' МиБ   ·   CPU ')+Number(s.cpu||0).toFixed(1)+tr('%   ·   Индекс ')+(s.disk/1048576).toFixed(1)+tr(' МиБ')
+ renderSavings(s)
  $('counts').replaceChildren(...Object.entries(s.metrics).map(([name,v])=>{const r=el('tr','');for(const t of [name,v.calls,v.errors,v.tokens,v.trimmed,(v.ms/v.calls).toFixed(1)])r.append(el('td',t));return r}))
  if(!s.ready.length) {$('projects').disabled=true; $('scope').textContent='';$('overview').replaceChildren();if(tab==='graph')show('repos')}else $('projects').disabled=false
 }

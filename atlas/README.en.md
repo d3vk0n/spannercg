@@ -97,6 +97,7 @@ Atlas embeds the path and up to 32 symbols per file. Jina uses signatures when a
 - **Memory** stores project decisions. Ask the agent to save one explicitly with `remember_decision`. It can retrieve decisions with `get_task_context` and `get_architecture`.
 - **Settings** controls exclusions, maximum file size and response budget (64–32,000 tokens). Counts use the DeepSeek V3.2 tokenizer and exclude MCP and chat overhead.
 - **Statistics** shows CPU, RAM, active snapshot size, calls, errors and response reductions. MCP metrics are aggregated without logging request text. Token reductions do not measure financial savings.
+- [Context savings](http://127.0.0.1:17843/#analytics) compares full and delivered response tokens overall and for the selected project. The percentage shows the share of full response tokens removed by the budget. Earlier records without project IDs and calls without a project only count toward the overall total.
 
 ## Storage and troubleshooting
 

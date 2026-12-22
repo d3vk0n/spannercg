@@ -86,7 +86,10 @@ pub fn call(app: &mut App, m: Value) -> Value {
                 .unwrap_or_else(|e| e);
             let returned = crate::model::count(&app.tok, &text);
             if TOOLS.iter().any(|t| t.0 == name) {
-                record(app, name, start, error, full, returned);
+                let root = a["root"].as_str().filter(|r| {
+                    !matches!(name, "projects" | "count_tokens") && app.graphs.contains_key(*r)
+                });
+                record(app, name, root, start, error, full, returned);
             }
             json!({"isError":error,"content":[{"type":"text","text":text}]})
         }
@@ -136,20 +139,56 @@ pub fn proxy(socket: &str) {
 pub fn record(
     app: &mut App,
     name: &str,
+    root: Option<&str>,
     start: std::time::Instant,
     error: bool,
     full: usize,
     returned: usize,
 ) {
-    let stats = &mut app.metrics[name];
+    accumulate(
+        &mut app.metrics[name],
+        root,
+        error,
+        full,
+        returned,
+        start.elapsed().as_millis() as u64,
+    );
+    app.metrics_dirty = true;
+}
+
+fn accumulate(
+    stats: &mut Value,
+    root: Option<&str>,
+    error: bool,
+    full: usize,
+    returned: usize,
+    ms: u64,
+) {
     for (key, inc) in [
         ("calls", 1),
         ("errors", error as u64),
         ("tokens", returned as u64),
         ("trimmed", full.saturating_sub(returned) as u64),
-        ("ms", start.elapsed().as_millis() as u64),
+        ("ms", ms),
     ] {
-        stats[key] = json!(stats[key].as_u64().unwrap_or(0) + inc)
+        stats[key] = json!(stats[key].as_u64().unwrap_or(0) + inc);
+        if let Some(root) = root {
+            let value = &mut stats["projects"][root][key];
+            *value = json!(value.as_u64().unwrap_or(0) + inc);
+        }
     }
-    app.metrics_dirty = true;
+}
+
+#[test]
+fn savings_preserve_history_and_isolate_projects() {
+    let mut stats = json!({"calls":1,"trimmed":10,"tokens":90});
+    accumulate(&mut stats, Some("/a"), false, 100, 40, 1);
+    accumulate(&mut stats, Some("/b"), false, 20, 20, 2);
+    accumulate(&mut stats, None, true, 0, 5, 3);
+    assert_eq!(stats["calls"], 4);
+    assert_eq!(stats["trimmed"], 70);
+    assert_eq!(stats["tokens"], 155);
+    assert_eq!(stats["projects"]["/a"]["trimmed"], 60);
+    assert_eq!(stats["projects"]["/b"]["trimmed"], 0);
+    assert_eq!(stats["projects"]["/a"]["calls"], 1);
 }

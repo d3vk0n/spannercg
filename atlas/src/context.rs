@@ -64,6 +64,7 @@ pub fn lookup(app: &mut App, p: &Value) -> Option<String> {
     crate::mcp::record(
         app,
         "get_task_context",
+        Some(&root),
         start,
         result.is_err(),
         tokens,
