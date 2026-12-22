@@ -1,8 +1,12 @@
-# SpannerCG
+# Atlas · DeepSeek Harness
 
-**[Atlas 0.4.0 — local code search for DeepSeek Harness](atlas/README.md)** · [Установка и настройка на русском](atlas/README.md#быстрый-старт-на-mac-с-apple-silicon)
+[Русский — установка и настройка](atlas/README.md) · [English — installation and setup](atlas/README.en.md)
 
-Atlas runs locally with a Rust indexer, hybrid semantic search, a bilingual dashboard and automatic context for coding agents. Its source lives in [atlas/](atlas/).
+**Русский** · Atlas строит локальный граф кода на Rust. Подключите Git-проект в панели, включите навык `atlas-code` и спросите в Harness «Где проверяются права и какие тесты затронет правка?» Atlas автоматически подберёт до пяти ссылок на код. Индекс сохраняется после перезапуска. Для работы Atlas не нужны Cloud Spanner и Docker.
+
+**English** · Atlas builds a local code graph in Rust. Connect a Git repository in the dashboard, enable the `atlas-code` skill and ask Harness “Where are permissions checked, and which tests would this change affect?” Atlas automatically supplies up to five code references. The index survives restarts. Atlas runs without Cloud Spanner or Docker.
+
+## SpannerCG
 
 **One shared code graph for your whole team, served from Google Cloud Spanner.** The platform team indexes each repo once and publishes its graph to a shared Spanner instance. Every engineer's AI agent then reads that same graph: no local indexing, no per-repo setup. Ask how something works and get the exact source, the call paths, and the blast radius in one call, for repos you cloned and repos you never did. Local deployment on a single machine is also supported via [Spanner Omni](#run-locally-with-spanner-omni-instead-of-cloud-spanner).
 
