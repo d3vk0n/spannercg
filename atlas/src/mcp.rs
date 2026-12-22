@@ -86,17 +86,7 @@ pub fn call(app: &mut App, m: Value) -> Value {
                 .unwrap_or_else(|e| e);
             let returned = crate::model::count(&app.tok, &text);
             if TOOLS.iter().any(|t| t.0 == name) {
-                let stats = &mut app.metrics[name];
-                for (key, inc) in [
-                    ("calls", 1),
-                    ("errors", error as u64),
-                    ("tokens", returned as u64),
-                    ("trimmed", full.saturating_sub(returned) as u64),
-                    ("ms", start.elapsed().as_millis() as u64),
-                ] {
-                    stats[key] = json!(stats[key].as_u64().unwrap_or(0) + inc)
-                }
-                let _ = crate::control::write("./metrics.json", &app.metrics);
+                record(app, name, start, error, full, returned);
             }
             json!({"isError":error,"content":[{"type":"text","text":text}]})
         }
@@ -141,4 +131,25 @@ pub fn proxy(socket: &str) {
             ),
         }
     }
+}
+
+pub fn record(
+    app: &mut App,
+    name: &str,
+    start: std::time::Instant,
+    error: bool,
+    full: usize,
+    returned: usize,
+) {
+    let stats = &mut app.metrics[name];
+    for (key, inc) in [
+        ("calls", 1),
+        ("errors", error as u64),
+        ("tokens", returned as u64),
+        ("trimmed", full.saturating_sub(returned) as u64),
+        ("ms", start.elapsed().as_millis() as u64),
+    ] {
+        stats[key] = json!(stats[key].as_u64().unwrap_or(0) + inc)
+    }
+    app.metrics_dirty = true;
 }

@@ -470,6 +470,9 @@ pub fn cli(args: &[String], cwd: &Path) -> R {
             if cmd == "install" && !args.iter().any(|a| a == "--no-dsh") {
                 crate::skills::defaults(true)?;
             }
+            if cmd == "update" && crate::skills::status()["atlas-code"] == true {
+                crate::skills::set("atlas-code", true)?;
+            }
             service(true)?;
             println!(
                 "Atlas {} installed at {}",

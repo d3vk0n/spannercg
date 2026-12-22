@@ -1,4 +1,5 @@
 mod catalog;
+mod context;
 mod control;
 mod setup;
 mod skills;
@@ -32,7 +33,10 @@ fn main() {
     }
     std::env::set_current_dir(&dir).unwrap();
     let args: Vec<_> = std::env::args().collect();
-    if args.get(1).is_some_and(|s| s != "serve" && s != "mcp") {
+    if args
+        .get(1)
+        .is_some_and(|s| s != "serve" && s != "mcp" && s != "bundle")
+    {
         if let Err(e) = setup::cli(&args, &cwd) {
             eprintln!("{e}");
             std::process::exit(1)
@@ -41,6 +45,17 @@ fn main() {
     }
     if args.get(1).map(String::as_str) == Some("mcp") {
         return mcp::proxy("atlas.sock");
+    }
+    if args.get(1).is_some_and(|s| s == "bundle") {
+        if let Err(e) = setup::assets() {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("projects.txt")
+            .unwrap();
     }
     let host = format!(
         "127.0.0.1:{}",
@@ -66,9 +81,56 @@ fn main() {
         .unwrap();
         key
     };
-    listener.set_nonblocking(true).unwrap();
+    #[cfg(unix)]
+    type Stream = std::os::unix::net::UnixStream;
+    #[cfg(windows)]
+    type Stream = std::net::TcpStream;
+    enum Event {
+        Local(Stream, serde_json::Value),
+        Http(tiny_http::Request),
+    }
+    // Both transports wake the graph owner immediately. Bound queued work and
+    // keep slow input off the graph thread.
+    let (send, events) = mpsc::sync_channel(32);
+    let web = send.clone();
+    std::thread::spawn(move || {
+        for req in server.incoming_requests() {
+            if web.send(Event::Http(req)).is_err() {
+                break;
+            }
+        }
+    });
+    for _ in 0..2 {
+        let listener = listener.try_clone().unwrap();
+        let send = send.clone();
+        #[cfg(windows)]
+        let secret = secret.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { break };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                let mut reader = BufReader::new((&stream).take(4_000_000));
+                #[cfg(windows)]
+                {
+                    let mut key = String::new();
+                    if reader.read_line(&mut key).is_err() || key.trim() != secret {
+                        continue;
+                    }
+                }
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_ok()
+                    && let Ok(m) = serde_json::from_str(&line)
+                    && send.send(Event::Local(stream, m)).is_err()
+                {
+                    break;
+                }
+            }
+        });
+    }
     let mut sys = sysinfo::System::new();
     let mut app = App {
+        metrics_dirty: false,
         metrics: control::read("metrics.json"),
         graphs: Default::default(),
         model: model::Model::open().unwrap(),
@@ -164,27 +226,20 @@ fn main() {
             }
             false
         });
-        if let Ok((mut stream, _)) = listener.accept() {
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-            let mut line = String::new();
-            let mut reader = BufReader::new((&stream).take(4_000_000));
-            #[cfg(windows)]
-            {
-                let mut key = String::new();
-                if reader.read_line(&mut key).is_err() || key.trim() != secret {
-                    continue;
+        let event = events.recv_timeout(Duration::from_millis(if embed { 1 } else { 50 }));
+        if let Ok(Event::Local(mut stream, m)) = event {
+            if m["method"] == "atlas/context" {
+                if let Some(note) = context::lookup(&mut app, &m["params"]) {
+                    let _ = stream.write_all(note.as_bytes());
                 }
-            }
-            if reader.read_line(&mut line).is_ok()
-                && let Ok(m) = serde_json::from_str(&line)
-            {
+            } else {
                 let _ = write!(stream, "{}", mcp::call(&mut app, m));
             }
-        }
-        if let Ok(Some(mut req)) =
-            server.recv_timeout(Duration::from_millis(if embed { 1 } else { 12 }))
-        {
+            drop(stream);
+            if app.metrics_dirty {
+                app.metrics_dirty = crate::control::write("./metrics.json", &app.metrics).is_err();
+            }
+        } else if let Ok(Event::Http(mut req)) = event {
             let manage = req.method() == &tiny_http::Method::Post
                 && req.url() == "/manage"
                 && req
@@ -237,6 +292,11 @@ fn main() {
                     catalog::progress(id)
                         .unwrap_or_else(|e| json!({"error":e}))
                         .to_string(),
+                )
+            } else if req.url() == "/health" {
+                (
+                    "application/json",
+                    json!({"service":"atlas","version":env!("CARGO_PKG_VERSION")}).to_string(),
                 )
             } else if req.url() == "/status" {
                 (

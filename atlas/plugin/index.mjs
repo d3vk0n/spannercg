@@ -1,8 +1,9 @@
+import {access} from 'node:fs/promises'
 import {attach} from './context.mjs'
 import {spawn} from 'node:child_process'
 import {homedir} from 'node:os'
 import {join} from 'node:path'
-import {readFileSync,existsSync,mkdirSync,openSync,closeSync} from 'node:fs'
+import {readFileSync,existsSync} from 'node:fs'
 import {setTimeout as delay} from 'node:timers/promises'
 import {executable} from './native.mjs'
 export const name='atlas-local-plugin'
@@ -21,28 +22,27 @@ export function apply(ctx){
  }
  async function ready(){
    try{
-    const r=await fetch('http://127.0.0.1:'+(process.env.ATLAS_PORT||17843)+'/status',{signal:AbortSignal.timeout(1200)})
+    const r=await fetch('http://127.0.0.1:'+(process.env.ATLAS_PORT||17843)+'/health',{signal:AbortSignal.timeout(1200)})
     const data=await r.json()
-    return data.version&&Array.isArray(data.ready)&&existsSync(join(home,'atlas.sock'))
+    return data.service==='atlas'&&existsSync(join(home,'atlas.sock'))
    }catch{return false}
  }
  async function start(){
-  const bin=executable()
+  const bin=await executable()
   if(!await ready()){
    if(stopped)return
-   mkdirSync(home,{recursive:true,mode:0o700})
-   closeSync(openSync(join(home,'projects.txt'),'a'))
-   const run=(args)=>spawn(bin,args,{env:{...process.env,ATLAS_BUNDLE:'1'},stdio:['ignore','ignore','inherit'],windowsHide:true})
-   child=run(['assets'])
-   await new Promise((ok,fail)=>{child.once('error',fail);child.once('exit',code=>code===0?ok():fail(Error('Atlas assets failed')))})
-   if(stopped)return
-   child=run(['serve'])
-   child.on('error',err=>console.error('Atlas',err))
-   for(let i=0;i<240&&!stopped&&!await ready();i++)await delay(500)
+   child=spawn(bin,['bundle'],{env:{...process.env,ATLAS_BUNDLE:'1'},stdio:['ignore','ignore','inherit'],windowsHide:true})
+   let failure
+   child.once('error',err=>{failure=err})
+   while(!stopped&&!await ready()){
+    if(failure)throw failure
+    if(child.exitCode!==null||child.signalCode)throw Error('Atlas stopped during startup')
+    await delay(500)
+   }
   }
   if(stopped)return
   if(!await ready())throw Error('Atlas did not start. Check port and model downloads.')
-  attach(ctx,bin,()=>!existsSync(join(home,'.disabled-atlas-code')))
+  attach(ctx,bin,()=>access(join(home,'.disabled-atlas-code')).then(()=>false,()=>true),home)
   ctx.mcpManager.register('atlas',{transport:'stdio',command:bin,args:['mcp']})
  }
  start().catch(e=>{if(!stopped)console.error('Atlas:',e.message)})

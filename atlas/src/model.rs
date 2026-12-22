@@ -10,7 +10,29 @@ pub fn selected() -> String {
 pub struct Model {
     pub name: String,
     primary: Runner,
-    secondary: Option<Runner>,
+    secondary: Option<Worker>,
+}
+// One persistent worker for Jina; the graph thread runs E5. A bounded
+// channel prevents runaway queuing, and preserves the two-vector order.
+struct Worker {
+    input: std::sync::mpsc::SyncSender<String>,
+    output: std::sync::mpsc::Receiver<Result<Vec<f32>>>,
+}
+impl Worker {
+    fn start(mut model: Runner) -> Result<Self> {
+        let (input, requests) = std::sync::mpsc::sync_channel::<String>(1);
+        let (responses, output) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("atlas-jina".into())
+            .spawn(move || {
+                for text in requests {
+                    if responses.send(model.embed(&text)).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self { input, output })
+    }
 }
 struct Runner {
     name: String,
@@ -28,18 +50,29 @@ impl Model {
         Ok(Self {
             name: name.into(),
             primary: Runner::load(parts[0].id)?,
-            secondary: parts.get(1).map(|p| Runner::load(p.id)).transpose()?,
+            secondary: parts
+                .get(1)
+                .map(|p| Runner::load(p.id).and_then(Worker::start))
+                .transpose()?,
         })
     }
     pub fn encode(&mut self, text: &str, code: &str) -> Result<Vec<f32>> {
-        let mut v = self.primary.embed(if self.primary.name == "jina-code" {
-            code
-        } else {
-            text
-        })?;
-        if let Some(second) = &mut self.secondary {
-            v.extend(second.embed(code)?);
-        }
+        let Some(second) = &self.secondary else {
+            return self.primary.embed(if self.primary.name == "jina-code" {
+                code
+            } else {
+                text
+            });
+        };
+        second
+            .input
+            .send(code.to_owned())
+            .map_err(|_| "Jina worker unavailable")?;
+        let first = self.primary.embed(text);
+        // Always drain the corresponding response, even if E5 failed.
+        let other = second.output.recv()?;
+        let mut v = first?;
+        v.extend(other?);
         Ok(v)
     }
 }

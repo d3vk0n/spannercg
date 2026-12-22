@@ -9,6 +9,7 @@ use std::{
 use tokenizers::Tokenizer;
 pub struct App {
     pub metrics: Value,
+    pub metrics_dirty: bool,
     pub graphs: BTreeMap<String, Graph>,
     pub model: Model,
     pub tok: Tokenizer,
@@ -103,10 +104,15 @@ impl App {
             })
             .ok_or("Select root")?;
         let g = self.graphs.get(root).ok_or("Unknown project")?;
-        let notes = match fs::read_to_string(memory(root)) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(e.to_string()),
+        let refs_only = tool == "get_task_context" && a["references_only"] == true;
+        let notes = if refs_only {
+            String::new()
+        } else {
+            match fs::read_to_string(memory(root)) {
+                Ok(t) => t,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+                Err(e) => return Err(e.to_string()),
+            }
         };
         if tool == "remember_decision" {
             let t = a["text"].as_str().unwrap_or("").trim();
@@ -118,10 +124,12 @@ impl App {
             return Ok(json!("Saved"));
         }
         let mut cross = vec![];
-        if matches!(
-            tool,
-            "api_links" | "get_architecture" | "get_task_context" | "dashboard"
-        ) {
+        if !refs_only
+            && matches!(
+                tool,
+                "api_links" | "get_architecture" | "get_task_context" | "dashboard"
+            )
+        {
             for (file, f) in &g.files {
                 for (path, server) in &f.routes {
                     for (other, h) in &self.graphs {
@@ -205,48 +213,71 @@ impl App {
             }
         }
         let mut rank = vec![];
-        for (&id, n) in &g.nodes {
-            let path = n["file"].as_str().unwrap();
-            let name = n["name"].as_str().unwrap();
-            let key = name.to_lowercase();
+        let files_only = tool == "semantic_search" || a["semantic"] == true;
+        for (path, entry) in &g.files {
             let file = path.to_lowercase();
-            let mut score = if q.is_empty() {
-                1
-            } else if key == q {
-                5000
-            } else if key.starts_with(&q) {
-                2000
-            } else {
-                terms
-                    .iter()
-                    .map(|t| {
-                        if key.contains(t) {
-                            250
-                        } else if file.contains(t) {
-                            80
-                        } else {
-                            0
-                        }
-                    })
-                    .sum::<i32>()
-            };
-            if (tool == "semantic_search" || a["semantic"] == true) && n["kind"] != "file" {
-                continue;
+            let semantic_score = scores.get(path.as_str()).map_or(0, |v| (v * 1000.) as i32);
+            let file_terms: Vec<_> = terms.iter().map(|t| file.contains(t)).collect();
+            for (&id, symbol) in g.ids[path].iter().zip(&entry.symbols) {
+                if files_only && symbol.kind != "file" {
+                    continue;
+                }
+                let name = &symbol.name;
+                let key = name.to_lowercase();
+                let mut score = if q.is_empty() {
+                    1
+                } else if key == q {
+                    5000
+                } else if key.starts_with(&q) {
+                    2000
+                } else {
+                    terms
+                        .iter()
+                        .zip(&file_terms)
+                        .map(|(t, in_file)| {
+                            if key.contains(t) {
+                                250
+                            } else if *in_file {
+                                80
+                            } else {
+                                0
+                            }
+                        })
+                        .sum::<i32>()
+                };
+                score += semantic_score;
+                if semantic && symbol.kind == "file" {
+                    score += 15;
+                }
+                if score > 0 {
+                    rank.push((score, g.callers.get(name).map_or(0, |s| s.len()), id))
+                }
             }
-            if let Some(v) = scores.get(path) {
-                score += (v * 1000.) as i32
-            }
-            if semantic && n["kind"] == "file" {
-                score += 15;
-            }
-            if score > 0 {
-                rank.push((score, g.callers.get(name).map_or(0, |s| s.len()), id))
-            }
+        }
+        // Only the best 30 hits are visible or used for alternative files.
+        if rank.len() > 30 {
+            rank.select_nth_unstable_by(30, |a, b| b.cmp(a));
+            rank.truncate(30);
         }
         rank.sort_unstable_by(|a, b| b.cmp(a));
         let hits: Vec<_> = rank.iter().take(30).map(|x| &g.nodes[&x.2]).collect();
         if matches!(tool, "search_code" | "semantic_search") {
             return Ok(json!(hits));
+        }
+        if refs_only {
+            let Some(id) = a["id"].as_u64().or_else(|| rank.first().map(|x| x.2)) else {
+                return Ok(json!({"hits":[]}));
+            };
+            let n = g.nodes.get(&id).ok_or("Symbol no longer exists")?;
+            let reference = |n: &Value| json!({"id":n["id"],"name":n["name"],"file":n["file"],"line":n["line"]});
+            let mut files = HashSet::from([n["file"].as_str().unwrap()]);
+            let alternatives: Vec<_> = hits
+                .into_iter()
+                .filter(|x| files.insert(x["file"].as_str().unwrap()))
+                .take(4)
+                .map(reference)
+                .collect();
+            return Ok(json!({"primary":reference(n),"alternatives":alternatives}));
         }
         let edges: usize = g
             .callers
@@ -308,12 +339,6 @@ impl App {
                         break;
                     }
                 }
-            }
-            if a["references_only"] == true {
-                let reference = |n: &Value| json!({"id":n["id"],"name":n["name"],"file":n["file"],"line":n["line"]});
-                return Ok(
-                    json!({"primary":reference(n),"alternatives":alternatives.into_iter().take(4).map(|v|reference(v)).collect::<Vec<_>>()}),
-                );
             }
             let related: Vec<_> = cross.iter().filter(|c| c["file"] == n["file"]).collect();
             return Ok(

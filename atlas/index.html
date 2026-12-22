@@ -185,7 +185,7 @@ async function load(id){
  if(tick!==seq)return
  if(d.error)throw Error(d.error)
  $('projects').replaceChildren(...d.projects.map(p=>new Option(p.split('/').pop(),p,false,p===d.root)))
- $('stats').textContent='●  '+(en?'LOCAL':'ЛОКАЛЬНО')+'  ·  0.4.0'
+ $('stats').textContent='●  '+(en?'LOCAL':'ЛОКАЛЬНО')+'  ·  0.4.1'
  $('modelProgress').textContent=tr('Векторы проекта · ')+d.embedded+tr(' из ')+d.files
  $('overview').replaceChildren(...[[d.files,tr('Файлы')],[d.nodes,tr('Узлы')],[d.edges,tr('Связи¹')],[d.embedded+'/'+d.files,tr('Векторы')],[d.restored,tr('Из кеша при загрузке')]].map(([count,label])=>{const el=document.createElement('div'),b=document.createElement('b'),s=document.createElement('small');b.textContent=count;s.textContent=label;el.append(b,s);return el}))
  if($('memroot').textContent!==d.root||$('memo').value===original||$('memo').value===d.memory){$('memroot').textContent=d.root;original=d.memory;$('memo').value=original}

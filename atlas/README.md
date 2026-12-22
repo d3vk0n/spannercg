@@ -1,4 +1,4 @@
-# Atlas 0.4.0 • локальный граф кода для DeepSeek Harness
+# Atlas 0.4.1 • локальный граф кода для DeepSeek Harness
 
 Atlas помогает найти реализацию по смыслу, проследить вызовы и оценить последствия правки. Индексация, векторы и архитектурная память работают локально. Когда агент использует результат MCP, его поставщик модели может получить фрагменты кода. Подключайте только доверенные проекты.
 
@@ -17,16 +17,16 @@ cargo build --release --locked
 
 ## Быстрый старт на Mac с Apple Silicon
 
-Скачайте архив dsh-atlas-local-0.4.0.tgz для darwin-arm64. Для установки через npm нужен Node.js 22.19+ и npm. Перейдите в папку загрузки и выполните
+Скачайте архив dsh-atlas-local-0.4.1.tgz для darwin-arm64. Для установки через npm нужен Node.js 22.19+ и npm. Перейдите в папку загрузки и выполните
 
 ```sh
-npx --yes --package=./dsh-atlas-local-0.4.0.tgz atlas install
+npx --yes --package=./dsh-atlas-local-0.4.1.tgz atlas install
 ```
 
 Альтернатива без Node.js для архива с нативной программой
 
 ```sh
-tar -xzf atlas-0.4.0-darwin-arm64.tar.gz
+tar -xzf atlas-0.4.1-darwin-arm64.tar.gz
 ./atlas install
 ```
 
@@ -109,9 +109,13 @@ Tree-sitter разбирает JS/JSX, TS/TSX, Python, Rust, Go, Java, C, C++, C
 cargo build --release --locked
 cargo test --release --locked --bin atlas-local
 node scripts/pack.mjs
-node scripts/plugin-smoke.mjs dist/dsh-atlas-local-0.4.0.tgz
+node scripts/plugin-smoke.mjs dist/dsh-atlas-local-0.4.1.tgz
 ```
 
 Для теста восстановления на Unix предварительно загрузите ресурсы через target/release/atlas-local assets и выполните cargo test --release --locked. В scripts/pack.mjs по умолчанию упаковывается текущая платформа. Workflow build.yml собирает артефакты macOS arm64/x64, Linux arm64/x64 и Windows x64, проверяет каждый пакет и готовит общий архив без публикации. Локально проверена только macOS arm64. Перед публичным выпуском проверьте CI, подпись, условия распространения зависимостей и выберите лицензию проекта.
 
 Источники ресурсов и версии зафиксированы в src/catalog.rs, src/setup.rs и assets.sha256. [E5](https://huggingface.co/Xenova/multilingual-e5-small), [MiniLM](https://huggingface.co/Xenova/all-MiniLM-L6-v2), [DeepSeek V3.2](https://huggingface.co/deepseek-ai/DeepSeek-V3.2), [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases/tag/v1.22.0).
+
+## Обновление с 0.4.0
+
+Запустите `./atlas update` из нового нативного архива и перезапустите DeepSeek Harness. Обработчик Harness передаёт запрос напрямую локальной службе Rust через сокет. В гибридном режиме служба вычисляет векторы запроса E5 и Jina параллельно.
