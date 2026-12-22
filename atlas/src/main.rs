@@ -143,15 +143,26 @@ fn main() {
         }
     })
     .unwrap();
-    for root in fs::read_to_string("projects.txt")
-        .unwrap()
-        .lines()
-        .filter(|s| !s.is_empty())
-    {
-        if !Path::new(root).is_dir() {
-            eprintln!("Missing {root}");
-            continue;
+    // macOS may block directory opens while waiting for the user's permission.
+    let mut pending_access = Vec::new();
+    for root in control::roots() {
+        let path = root.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(fs::read_dir(path).map(drop));
+        });
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(Ok(())) => (),
+            Ok(Err(e)) => {
+                eprintln!("Cannot open {root}: {e}");
+                continue;
+            }
+            Err(_) => {
+                pending_access.push((root, rx));
+                continue;
+            }
         }
+        let root = root.as_str();
         if let Err(e) = watcher.watch(Path::new(root), notify::RecursiveMode::Recursive) {
             eprintln!("watch {e}")
         }
@@ -168,6 +179,27 @@ fn main() {
     let mut embed = true;
     let mut last = Instant::now();
     loop {
+        pending_access.retain(|(root, rx)| {
+            match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Err(_) => return false,
+                Ok(Err(e)) => {
+                    eprintln!("Cannot open {root}: {e}");
+                    return false;
+                }
+                Ok(Ok(())) => (),
+            }
+            if !app.graphs.contains_key(root) && control::roots().contains(root) {
+                if let Err(e) = watcher.watch(Path::new(root), notify::RecursiveMode::Recursive) {
+                    eprintln!("watch {e}")
+                }
+                let mut g = Graph::default();
+                g.sync(root);
+                app.graphs.insert(root.clone(), g);
+                embed = true;
+            }
+            false
+        });
         if let Ok((req, result)) = download_rx.try_recv() {
             downloading = false;
             let _ = req.respond(Response::from_string(

@@ -59,7 +59,12 @@ pub fn status(app: &App, sys: &mut System) -> Value {
                 .sum::<u64>()
         })
         .sum::<u64>();
-    json!({"version":env!("CARGO_PKG_VERSION"),"roots":roots(),"pending":read("pending.json")["root"],"settings":settings(),"catalog":crate::catalog::list(),"model":app.model.name,"metrics":app.metrics,"rss":proc.map(|p|p.memory()),"cpu":proc.map(|p|p.cpu_usage()),"disk":disk,"skills":crate::skills::status(),"agents":crate::setup::agents(),"command":std::env::current_exe().ok(),"ready":app.graphs.keys().collect::<Vec<_>>()})
+    let summaries: std::collections::BTreeMap<_, _> = app
+        .graphs
+        .iter()
+        .map(|(root, g)| (root, g.summary()))
+        .collect();
+    json!({"summaries":summaries,"version":env!("CARGO_PKG_VERSION"),"roots":roots(),"pending":read("pending.json")["root"],"settings":settings(),"catalog":crate::catalog::list(),"model":app.model.name,"metrics":app.metrics,"rss":proc.map(|p|p.memory()),"cpu":proc.map(|p|p.cpu_usage()),"disk":disk,"skills":crate::skills::status(),"agents":crate::setup::agents(),"command":std::env::current_exe().ok(),"ready":app.graphs.keys().collect::<Vec<_>>()})
 }
 pub fn manage(
     app: &mut App,

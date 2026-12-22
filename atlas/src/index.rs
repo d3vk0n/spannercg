@@ -243,6 +243,27 @@ pub struct Graph {
     pub restored: usize,
 }
 impl Graph {
+    pub fn summary(&self) -> serde_json::Map<String, Value> {
+        let edges: usize = self
+            .callers
+            .iter()
+            .filter(|(k, _)| self.names.get(*k).is_some_and(|s| !s.is_empty()))
+            .map(|(_, v)| v.len())
+            .sum::<usize>()
+            + self.nodes.len()
+            - self.files.len();
+        serde_json::Map::from_iter([
+            ("files".into(), json!(self.files.len())),
+            ("nodes".into(), json!(self.nodes.len())),
+            ("edges".into(), json!(edges)),
+            (
+                "embedded".into(),
+                json!(self.files.values().filter(|f| !f.vector.is_empty()).count()),
+            ),
+            ("restored".into(), json!(self.restored)),
+        ])
+    }
+
     fn remove(&mut self, path: &str) {
         if let Some(old) = self.files.remove(path) {
             for (id, s) in self.ids.remove(path).unwrap().into_iter().zip(old.symbols) {

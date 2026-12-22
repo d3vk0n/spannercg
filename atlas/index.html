@@ -2,6 +2,7 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#101419;color:#eef3f6;font:15px system-ui}header,main{max-width:1450px;margin:auto;padding:24px 4%}header{display:flex;align-items:center;gap:18px;border-bottom:1px solid #293239}strong{font-size:23px;letter-spacing:3px}i,b{color:#81ecc6}i{margin-left:auto;font:12px monospace}select,input,button{background:#1b222a;color:inherit;font:inherit;border:1px solid #303b44;border-radius:8px;padding:12px;max-width:100%}input{width:100%;margin:16px 0}article{display:grid;grid-template-columns:30% 1fr;gap:24px}section,aside{min-width:0}button{cursor:pointer;display:block;width:100%;text-align:left;margin-bottom:5px;overflow-wrap:anywhere}button:hover,.active{background:#203c39;border-color:#51b293}small,p{color:#9baebc;overflow-wrap:anywhere}small{display:block;margin-top:5px}h2{overflow-wrap:anywhere}pre{background:#0b0f13;padding:18px;border-radius:9px;overflow:auto;max-height:400px;color:#c5dafa;line-height:1.55}aside{max-height:80vh;overflow:auto}#links{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:5px}summary{cursor:pointer;margin:15px 0}svg{width:100%;background:#151b21;border-radius:12px}g{cursor:pointer}g:hover text{fill:white}@media(max-width:720px){article{display:block}aside{max-height:210px}header{flex-wrap:wrap}}
 
+#scope{margin:0 0 10px}#scope:empty{display:none}#summary{overflow:auto}#summary table{margin:0 0 20px;font-variant-numeric:tabular-nums}#summary :is(th,td):not(:first-child){text-align:right;white-space:nowrap}#summary tfoot{background:#192129;color:#81ecc6;font-weight:600}#summary tbody th{min-width:190px;max-width:380px}#summary button{margin:0;padding:7px 10px}#summary small{font-weight:400}
 #overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin-bottom:18px}
 #overview div{padding:16px;background:#192129;border:1px solid #293845;border-radius:12px}
 #overview b{font:24px ui-monospace,monospace}
@@ -25,12 +26,13 @@ table{width:100%;text-align:left;border-collapse:collapse;margin:24px 0}td,th{pa
 button:disabled{opacity:.55;cursor:default}
 </style>
 <header><strong><b>◈</b> ATLAS</strong><select id="lang" aria-label="Язык / Language"><option value="ru">Русский</option><option value="en">English</option></select><select id="projects"></select><i id="stats"></i></header>
-<main><div id="overview"></div><nav id="tabs">
+<main><p id="scope"></p><div id="overview"></div><nav id="tabs">
 <button data-tab="graph" class="active">Граф</button><button data-tab="repos">Проекты</button><button data-tab="memory">Память</button><button data-tab="models">Модели</button><button data-tab="agents">Агенты</button><button data-tab="skills">Навыки</button><button data-tab="analytics">Статистика</button><button data-tab="settings">Настройки</button>
 </nav>
 <div id="banner" role="status"></div>
 <div id="proposal" hidden><h3>Агент предлагает подключить проект</h3><p id="proposed"></p><button id="accept">Индексировать</button> <button id="reject">Отклонить</button></div>
 <div id="repos" class="panel" hidden>
+<div id="summary" hidden><h2 id="summaryTitle">Сводка по проектам</h2><table aria-labelledby="summaryTitle"></table></div>
 <h2>Подключить Git-проект</h2>
 <p>Укажи полный путь к каталогу с .git. Индекс остаётся на компьютере. Подключённые агенты могут получить фрагменты кода.</p>
 <form id="add"><input required id="path" placeholder="/Users/me/projects/app" aria-label="Полный путь проекта"><button>Добавить проект</button></form>
@@ -117,6 +119,7 @@ const strings={
  " из ": " of ",
  "Файлы": "Files",
  "Узлы": "Nodes",
+ "Сводка по проектам": "Project summary",
  "Связи¹": "Links¹",
  "Векторы": "Vectors",
  "Из кеша при загрузке": "Restored from cache",
@@ -178,16 +181,60 @@ function row(n,label=''){
  const s=document.createElement('small');s.textContent=n.file+':'+n.line;e.append(s)
  e.onclick=()=>load(n.id);if(n.id===selected)e.className='active';return e
 }
+const metricLabels=['Файлы','Узлы','Связи¹','Векторы','Из кеша при загрузке'].map(tr)
+const metrics=d=>[d.files,d.nodes,d.edges,d.embedded+'/'+d.files,d.restored]
+const basename=root=>root.split(/[\\/]/).pop()||root
+function renderCards(root,d){
+ $('scope').textContent=(en?'Selected project · ':'Выбранный проект · ')+basename(root)
+ $('scope').title=root
+ $('overview').replaceChildren(...metrics(d).map((count,i)=>{
+  const card=el('div','')
+  card.append(el('b',count),el('small',metricLabels[i]))
+  return card
+ }))
+}
+function renderSummary(s){
+ $('summary').hidden=!s.roots.length
+ const picker=$('projects')
+ if(s.ready.length!==picker.options.length||s.ready.some(root=>![...picker.options].some(o=>o.value===root))){
+  picker.replaceChildren(...s.ready.map(root=>new Option(basename(root),root,false,root===picker.value)))
+ }
+ const current=picker.value
+ if(s.summaries[current])renderCards(current,s.summaries[current])
+ const head=el('thead',''),body=el('tbody',''),foot=el('tfoot','')
+ const labels=head.insertRow()
+ for(const label of [en?'Project':'Проект',...metricLabels])labels.append(el('th',label))
+ const total={files:0,nodes:0,edges:0,embedded:0,restored:0}
+ for(const root of s.roots){
+  const d=s.summaries[root],row=body.insertRow(),name=el('th','')
+  row.append(name)
+  if(!d){
+   name.textContent=root
+   const cell=row.insertCell();cell.colSpan=5;cell.textContent=en?'Unavailable':'Недоступен'
+   continue
+  }
+  for(const key of Object.keys(total))total[key]+=d[key]
+  const open=action(basename(root),()=>{
+   $('projects').value=root;$('query').value='';show('graph');load()
+  })
+  open.append(el('small',root));name.append(open)
+  for(const value of metrics(d))row.insertCell().textContent=value
+ }
+ const row=foot.insertRow()
+ row.append(el('th',(en?'Total · ':'Итого · ')+s.ready.length+'/'+s.roots.length))
+ for(const value of metrics(total))row.insertCell().textContent=value
+ $('summary').querySelector('table').replaceChildren(head,body,foot)
+}
 async function load(id){
  const tick=++seq
  try{
  const d=await (await fetch('/api?'+new URLSearchParams({root:$('projects').value,q:$('query').value,id:id??'',semantic:$('searchMode').value,source:1,depth:$('mode').value?3:1,mode:$('mode').value}))).json()
  if(tick!==seq)return
  if(d.error)throw Error(d.error)
- $('projects').replaceChildren(...d.projects.map(p=>new Option(p.split('/').pop(),p,false,p===d.root)))
+ $('projects').replaceChildren(...d.projects.map(p=>new Option(basename(p),p,false,p===d.root)))
  $('stats').textContent='●  '+(en?'LOCAL':'ЛОКАЛЬНО')+'  ·  0.4.1'
  $('modelProgress').textContent=tr('Векторы проекта · ')+d.embedded+tr(' из ')+d.files
- $('overview').replaceChildren(...[[d.files,tr('Файлы')],[d.nodes,tr('Узлы')],[d.edges,tr('Связи¹')],[d.embedded+'/'+d.files,tr('Векторы')],[d.restored,tr('Из кеша при загрузке')]].map(([count,label])=>{const el=document.createElement('div'),b=document.createElement('b'),s=document.createElement('small');b.textContent=count;s.textContent=label;el.append(b,s);return el}))
+ renderCards(d.root,d)
  if($('memroot').textContent!==d.root||$('memo').value===original||$('memo').value===d.memory){$('memroot').textContent=d.root;original=d.memory;$('memo').value=original}
  $('notes').textContent=(d.memory||tr('Решений пока нет.'))+'\n'+d.api_links.map(x=>x.file+' ↔ '+x.peer_file+'   '+x.route).join('\n')+tr('\n¹ Содержимое файлов и вызовы с совпадением имени. HTTP, события и RPC сопоставляются по пути или имени. Пропущено по размеру или чтению: ')+d.skipped
  if(d.embedded<d.files)setTimeout(()=>{if(tick===seq)load(selected)},3000)
@@ -244,7 +291,7 @@ async function change(op,data={}){
  await refresh(true);message(tr('Сохранено'))
  if(op==='add'){$('projects').value=state.ready.includes(data.root)?data.root:state.ready.at(-1);$('query').value='';show('graph')}
  if(op==='skill')return; if(state.ready.length)await load()
- else{$('overview').replaceChildren();$('projects').replaceChildren();$('memo').value='';$('memroot').textContent='';show('repos')}
+ else{$('scope').textContent='';$('overview').replaceChildren();$('projects').replaceChildren();$('memo').value='';$('memroot').textContent='';show('repos')}
  }catch(e){message(e.message)}
 }
 let switching=false, catalogKey=''
@@ -279,6 +326,7 @@ async function refresh(force=false){
  $('stats').textContent='●  '+(en?'LOCAL':'ЛОКАЛЬНО')+'  ·  '+s.version
  if(force){$('maxKiB').value=s.settings.max_kib||4096;$('exclude').value=s.settings.exclude||'';$('budget').value=s.settings.budget||3000}
  renderModels(s,force)
+ renderSummary(s)
  $('command').textContent=JSON.stringify({command:s.command,args:['mcp']},null,2)
  $('roots').replaceChildren(...s.roots.map(root=>{
  const row=el('div','');row.className='item'
@@ -300,7 +348,7 @@ async function refresh(force=false){
  $('hookStatus').textContent=s.skills.hook?(en?'Desktop request hook installed':'Обработчик запросов Desktop установлен'):(en?'Desktop request hook not installed locally':'Локальный обработчик запросов Desktop не установлен')
  $('resources').textContent='RAM '+Math.round(s.rss/1048576)+tr(' МиБ   ·   CPU ')+Number(s.cpu||0).toFixed(1)+tr('%   ·   Индекс ')+(s.disk/1048576).toFixed(1)+tr(' МиБ')
  $('counts').replaceChildren(...Object.entries(s.metrics).map(([name,v])=>{const r=el('tr','');for(const t of [name,v.calls,v.errors,v.tokens,v.trimmed,(v.ms/v.calls).toFixed(1)])r.append(el('td',t));return r}))
- if(!s.ready.length) {$('projects').disabled=true; $('overview').replaceChildren();if(tab==='graph')show('repos')}else $('projects').disabled=false
+ if(!s.ready.length) {$('projects').disabled=true; $('scope').textContent='';$('overview').replaceChildren();if(tab==='graph')show('repos')}else $('projects').disabled=false
 }
 $('add').onsubmit=e=>{e.preventDefault();change('add',{root:$('path').value.trim()})}
 $('accept').onclick=()=>change('add',{root:state.pending})

@@ -279,15 +279,8 @@ impl App {
                 .collect();
             return Ok(json!({"primary":reference(n),"alternatives":alternatives}));
         }
-        let edges: usize = g
-            .callers
-            .iter()
-            .filter(|(k, _)| g.names.get(*k).is_some_and(|s| !s.is_empty()))
-            .map(|(_, v)| v.len())
-            .sum::<usize>()
-            + g.nodes.len()
-            - g.files.len();
-        let mut d = json!({"root":root,"projects":roots,"files":g.files.len(),"nodes":g.nodes.len(),"edges":edges,"restored":g.restored,"skipped":g.skipped,"embedded":g.files.values().filter(|f|!f.vector.is_empty()).count(),"hits":hits,"memory":notes,"api_links":cross});
+        let mut d = json!({"root":root,"projects":roots,"skipped":g.skipped,"hits":hits,"memory":notes,"api_links":cross});
+        d.as_object_mut().unwrap().extend(g.summary());
         if tool == "get_architecture" {
             return Ok(d);
         }
