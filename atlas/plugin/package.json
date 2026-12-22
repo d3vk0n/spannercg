@@ -1,0 +1,13 @@
+{
+  "name":"dsh-atlas-local",
+  "version":"0.4.0",
+  "description":"Local code graph, semantic search and project memory for DeepSeek Harness",
+  "type":"module",
+  "main":"index.mjs",
+  "exports":{".":"./index.mjs","./package.json":"./package.json","./cordis.patch.yml":"./cordis.patch.yml"},
+  "dsh":{"bundle":{"patch":"./cordis.patch.yml"}},
+  "keywords":["dsh","deepseek-harness","dsh-plugin","mcp","code-graph"],
+  "engines":{"node":">=22.19.0","dsh":">=0.2.2-rc.1"},
+  "bin":{"atlas":"cli.mjs"},
+  "files":["bin","skills","index.mjs","cli.mjs","cordis.patch.yml","README.md","checksums.json","native.mjs","context.mjs"]
+}

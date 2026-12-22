@@ -1,0 +1,7 @@
+node_modules/
+target/
+spannercg/
+.codegraph/
+projects.txt
+*.log
+dist/

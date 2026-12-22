@@ -1,5 +1,9 @@
 # SpannerCG
 
+**[Atlas 0.4.0 — local code search for DeepSeek Harness](atlas/README.md)** · [Установка и настройка на русском](atlas/README.md#быстрый-старт-на-mac-с-apple-silicon)
+
+Atlas runs locally with a Rust indexer, hybrid semantic search, a bilingual dashboard and automatic context for coding agents. Its source lives in [atlas/](atlas/).
+
 **One shared code graph for your whole team, served from Google Cloud Spanner.** The platform team indexes each repo once and publishes its graph to a shared Spanner instance. Every engineer's AI agent then reads that same graph: no local indexing, no per-repo setup. Ask how something works and get the exact source, the call paths, and the blast radius in one call, for repos you cloned and repos you never did. Local deployment on a single machine is also supported via [Spanner Omni](#run-locally-with-spanner-omni-instead-of-cloud-spanner).
 
 <img src="https://raw.githubusercontent.com/cloudspannerecosystem/spannercg/main/assets/dashboard-repo-details.png" alt="SpannerCG dashboard showing every repo on the shared instance, with one repo's details expanded" width="900" />

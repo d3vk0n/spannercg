@@ -1,0 +1,60 @@
+name: Atlas native packages
+on:
+  workflow_dispatch:
+  push:
+    tags: ['atlas-v*']
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: atlas
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, file: darwin-arm64}
+          - {runner: macos-15-intel, file: darwin-x64}
+          - {runner: ubuntu-24.04, file: linux-x64}
+          - {runner: ubuntu-24.04-arm, file: linux-arm64}
+          - {runner: windows-2025, file: win32-x64.exe}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: cargo build --locked --release
+      - run: cargo test --locked --release --bin atlas-local
+      - run: node scripts/pack.mjs
+      - run: node scripts/plugin-smoke.mjs dist/dsh-atlas-local-0.4.0.tgz
+      - shell: bash
+        run: |
+          mkdir binaries
+          ext=""
+          if [[ "$RUNNER_OS" == Windows ]]; then ext=.exe; fi
+          cp "target/release/atlas-local$ext" "binaries/${{ matrix.file }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.file }}
+          path: atlas/binaries/*
+  bundle:
+    needs: native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: atlas/binaries
+      - run: node scripts/pack.mjs binaries
+      - run: cd dist && sha256sum *.tgz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlas-bundle
+          path: atlas/dist/

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "$HOME/.local/share/atlas/atlas-local" init "$@"

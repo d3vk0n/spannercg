@@ -1,0 +1,4 @@
+- insert:
+    - id: atlas-local-plugin
+      name: dsh-atlas-local
+      config: {}

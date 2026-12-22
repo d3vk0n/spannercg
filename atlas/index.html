@@ -1,0 +1,319 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Atlas · Граф кода</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101419;color:#eef3f6;font:15px system-ui}header,main{max-width:1450px;margin:auto;padding:24px 4%}header{display:flex;align-items:center;gap:18px;border-bottom:1px solid #293239}strong{font-size:23px;letter-spacing:3px}i,b{color:#81ecc6}i{margin-left:auto;font:12px monospace}select,input,button{background:#1b222a;color:inherit;font:inherit;border:1px solid #303b44;border-radius:8px;padding:12px;max-width:100%}input{width:100%;margin:16px 0}article{display:grid;grid-template-columns:30% 1fr;gap:24px}section,aside{min-width:0}button{cursor:pointer;display:block;width:100%;text-align:left;margin-bottom:5px;overflow-wrap:anywhere}button:hover,.active{background:#203c39;border-color:#51b293}small,p{color:#9baebc;overflow-wrap:anywhere}small{display:block;margin-top:5px}h2{overflow-wrap:anywhere}pre{background:#0b0f13;padding:18px;border-radius:9px;overflow:auto;max-height:400px;color:#c5dafa;line-height:1.55}aside{max-height:80vh;overflow:auto}#links{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:5px}summary{cursor:pointer;margin:15px 0}svg{width:100%;background:#151b21;border-radius:12px}g{cursor:pointer}g:hover text{fill:white}@media(max-width:720px){article{display:block}aside{max-height:210px}header{flex-wrap:wrap}}
+
+#overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin-bottom:18px}
+#overview div{padding:16px;background:#192129;border:1px solid #293845;border-radius:12px}
+#overview b{font:24px ui-monospace,monospace}
+#notes{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+#search{display:flex;align-items:center;gap:14px}#search select{max-width:45%}
+
+nav{display:flex;gap:6px;overflow:auto;margin:0 0 16px}nav button,.panel>button,.item button,form button,#proposal button{width:auto;display:inline-block;text-align:center;white-space:nowrap}nav button{background:transparent;border-color:transparent}
+.item,form{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 0;border-bottom:1px solid #293845}.item span,form input{flex:1;min-width:170px;overflow-wrap:anywhere}
+.panel{overflow:auto}textarea{width:100%;display:block;background:#191f26;color:#e2edf4;border:1px solid #44515c;padding:16px;border-radius:8px;margin:12px 0;font:15px/1.6 monospace}
+#proposal{padding:18px;border:1px solid #81ecc6;border-radius:12px}#banner{color:#81ecc6;overflow-wrap:anywhere;margin-bottom:12px}
+table{width:100%;text-align:left;border-collapse:collapse;margin:24px 0}td,th{padding:12px;border-bottom:1px solid #293845}header select{max-width:45%}label{display:block}#resources{color:#81ecc6}#agents pre{white-space:pre-wrap;overflow-wrap:anywhere}
+
+#choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:14px}
+.choice{background:#171e25;border:1px solid #35424c;padding:19px;border-radius:12px;display:flex;flex-direction:column;gap:12px}
+.choice:has(input:checked){border-color:#81ecc6;background:#182c2c}
+.choice input{width:auto;margin:0 10px 0 0;accent-color:#81ecc6}
+.choice label{font-weight:600;cursor:pointer}
+.choice p{margin:0;flex:1;line-height:1.55}
+.choice a{color:#9abfff;font-size:13px}
+.choice small{color:#81ecc6}
+button:disabled{opacity:.55;cursor:default}
+</style>
+<header><strong><b>◈</b> ATLAS</strong><select id="lang" aria-label="Язык / Language"><option value="ru">Русский</option><option value="en">English</option></select><select id="projects"></select><i id="stats"></i></header>
+<main><div id="overview"></div><nav id="tabs">
+<button data-tab="graph" class="active">Граф</button><button data-tab="repos">Проекты</button><button data-tab="memory">Память</button><button data-tab="models">Модели</button><button data-tab="agents">Агенты</button><button data-tab="skills">Навыки</button><button data-tab="analytics">Статистика</button><button data-tab="settings">Настройки</button>
+</nav>
+<div id="banner" role="status"></div>
+<div id="proposal" hidden><h3>Агент предлагает подключить проект</h3><p id="proposed"></p><button id="accept">Индексировать</button> <button id="reject">Отклонить</button></div>
+<div id="repos" class="panel" hidden>
+<h2>Подключить Git-проект</h2>
+<p>Укажи полный путь к каталогу с .git. Индекс остаётся на компьютере. Подключённые агенты могут получить фрагменты кода.</p>
+<form id="add"><input required id="path" placeholder="/Users/me/projects/app" aria-label="Полный путь проекта"><button>Добавить проект</button></form>
+<div id="roots"></div></div>
+<div id="memory" class="panel" hidden><h2>Архитектурные решения</h2><p id="memroot"></p>
+<textarea id="memo" rows="14" aria-label="Архитектурные решения" placeholder="Например, все новые API должны поддерживать пагинацию."></textarea>
+<button id="save">Сохранить решения</button></div>
+<div id="models" class="panel" hidden><h2>Локальные эмбеддинги</h2>
+<p>Выбор действует для всех проектов. При первом подключении Atlas скачает и проверит модель. Векторы пересчитаются в фоне.</p>
+<div id="choices"></div>
+<div class="item"><span id="current"></span><button id="modelSave">Применить</button></div>
+<p id="modelProgress" role="status"></p></div>
+<div id="agents" class="panel" hidden><h2>Подключение через MCP</h2><p>После изменения настроек перезапусти агент. Для Codex и Claude Code требуется доступная в PATH команда CLI.</p><div id="integrations"></div><h3>Первый запрос</h3><pre>Найди точку входа проекта и покажи, кто её вызывает.</pre><p>Команда для других клиентов stdio</p><pre id="command"></pre></div>
+<div id="skills" class="panel" hidden><h2>Навыки DeepSeek Harness</h2><p>Для подключённых проектов контекст подбирается без упоминания Atlas. В запрос к модели могут попасть пути файлов и имена символов. Подключение нового проекта требует подтверждения.</p><div id="skillRows"></div><p id="hookStatus"></p><p>После изменения навыков перезапусти Harness и начни новый чат. Инструкции хранятся в каталоге DeepSeek Harness.</p></div>
+<div id="analytics" class="panel" hidden><h2>Использование Atlas</h2><div id="resources"></div><p>Счётчики включают только ответы MCP. «Сокращено» показывает разницу между полным и ограниченным ответом по токенизатору DeepSeek V3.2. Это не оценка стоимости сессии.</p>
+<table><thead><tr><th>Инструмент</th><th>Вызовы</th><th>Ошибки</th><th>Токены</th><th>Сокращено</th><th>Среднее, мс</th></tr></thead><tbody id="counts"></tbody></table>
+<button id="clear">Сбросить счётчики</button></div>
+<div id="settings" class="panel" hidden><h2>Индексация и контекст</h2><label>Исключить каталоги и файлы по имени через запятую<input id="exclude" placeholder="fixtures,generated,cache"></label><label>Максимальный размер файла, КиБ (16–4096)<input id="maxKiB" type="number" min="16" max="4096" required></label><label>Бюджет ответа MCP в токенах<input type="number" id="budget" min="64" max="32000" required></label><button id="prefs">Сохранить настройки</button><p>Диапазон от 64 до 32 000 токенов. Агент может задать бюджет для отдельного запроса. Для диагностики выполни atlas doctor.</p></div>
+<div id="graph" class="panel">
+
+<details><summary>Архитектурные решения и связи между проектами</summary><div id="notes"></div></details>
+<div id="search"><select id="searchMode"><option value="0">Символы</option><option value="1">По смыслу · E5</option></select><input id="query" placeholder="Поиск символа или пути…" value=""></div><article><aside id="hits"></aside><section><select id="mode"><option value="">Все связи</option><option value="impact">Что затронет изменение</option><option value="flow">Цепочка вызовов</option></select><h2 id="title"></h2><p id="file"></p><div id="map"></div><details><summary>Исходный код</summary><pre id="code"></pre></details><div id="links"></div></section></article></div></main>
+<script>
+const en=localStorage.getItem('atlas.language')==='en'
+const strings={
+ "Atlas · Граф кода": "Atlas · Code graph",
+ "Русский": "Russian",
+ "Граф": "Graph",
+ "Проекты": "Projects",
+ "Память": "Memory",
+ "Модели": "Models",
+ "Агенты": "Agents",
+ "Навыки": "Skills",
+ "Статистика": "Analytics",
+ "Настройки": "Settings",
+ "Агент предлагает подключить проект": "An agent suggested a project",
+ "Индексировать": "Index project",
+ "Отклонить": "Dismiss",
+ "Подключить Git-проект": "Connect a Git project",
+ "Укажи полный путь к каталогу с .git. Индекс остаётся на компьютере. Подключённые агенты могут получить фрагменты кода.": "Enter the absolute path to the folder containing .git. The index stays on this computer. Connected agents can retrieve code snippets.",
+ "Добавить проект": "Add project",
+ "Архитектурные решения": "Architecture decisions",
+ "Сохранить решения": "Save decisions",
+ "Локальные эмбеддинги": "Local embeddings",
+ "Выбор действует для всех проектов. При первом подключении Atlas скачает и проверит модель. Векторы пересчитаются в фоне.": "The selection applies to all projects. Atlas downloads and verifies missing models, then rebuilds vectors in the background.",
+ "Применить": "Apply",
+ "Подключение через MCP": "MCP connections",
+ "После изменения настроек перезапусти агент. Для Codex и Claude Code требуется доступная в PATH команда CLI.": "Restart the agent after changing connections. Codex and Claude Code require their CLI on the service PATH.",
+ "Первый запрос": "First prompt",
+ "Найди точку входа проекта и покажи, кто её вызывает.": "Find the project entry point and show me its callers.",
+ "Команда для других клиентов stdio": "Command for other stdio clients",
+ "Навыки DeepSeek Harness": "DeepSeek Harness skills",
+ "Для подключённых проектов контекст подбирается без упоминания Atlas. В запрос к модели могут попасть пути файлов и имена символов. Подключение нового проекта требует подтверждения.": "Connected projects receive context without mentioning Atlas. File paths and symbol names may be sent to the model. New projects require confirmation.",
+ "После изменения навыков перезапусти Harness и начни новый чат. Инструкции хранятся в каталоге DeepSeek Harness.": "Restart Harness and start a new chat after changing skills. Instructions are stored in the DeepSeek Harness directory.",
+ "Использование Atlas": "Atlas usage",
+ "Счётчики включают только ответы MCP. «Сокращено» показывает разницу между полным и ограниченным ответом по токенизатору DeepSeek V3.2. Это не оценка стоимости сессии.": "Only MCP responses are counted. Trimmed tokens are the difference between full and limited responses using the DeepSeek V3.2 tokenizer. This does not measure session costs.",
+ "Инструмент": "Tool",
+ "Вызовы": "Calls",
+ "Ошибки": "Errors",
+ "Токены": "Tokens",
+ "Сокращено": "Trimmed",
+ "Среднее, мс": "Average, ms",
+ "Сбросить счётчики": "Reset counters",
+ "Индексация и контекст": "Indexing and context",
+ "Исключить каталоги и файлы по имени через запятую": "Exclude files and directories by name, separated by commas",
+ "Максимальный размер файла, КиБ (16–4096)": "Maximum file size, KiB (16–4096)",
+ "Бюджет ответа MCP в токенах": "MCP response budget in tokens",
+ "Сохранить настройки": "Save settings",
+ "Диапазон от 64 до 32 000 токенов. Агент может задать бюджет для отдельного запроса. Для диагностики выполни atlas doctor.": "Range from 64 to 32,000 tokens. Agents can set a budget per request. Run atlas doctor for diagnostics.",
+ "Архитектурные решения и связи между проектами": "Architecture decisions and cross-project links",
+ "Символы": "Symbols",
+ "По смыслу · E5": "Semantic · E5",
+ "Все связи": "All links",
+ "Что затронет изменение": "Impact",
+ "Цепочка вызовов": "Call chain",
+ "Исходный код": "Source code",
+ "Полный путь проекта": "Absolute project path",
+ "Например, все новые API должны поддерживать пагинацию.": "For example, all new APIs must support pagination.",
+ "Поиск символа или пути…": "Search symbol or path…",
+ "Укажите полный путь к репозиторию": "Enter the absolute repository path",
+ "Не найден .git в корне проекта": "No .git found in the project root",
+ "Записи изменились. Обновите страницу": "Notes have changed. Reload the page.",
+ "Векторы проекта · ": "Project vectors · ",
+ " из ": " of ",
+ "Файлы": "Files",
+ "Узлы": "Nodes",
+ "Связи¹": "Links¹",
+ "Векторы": "Vectors",
+ "Из кеша при загрузке": "Restored from cache",
+ "Решений пока нет.": "No decisions yet.",
+ "\n¹ Содержимое файлов и вызовы с совпадением имени. HTTP, события и RPC сопоставляются по пути или имени. Пропущено по размеру или чтению: ": "\n¹ Contains and name-based call links. HTTP, events and RPC are matched by path or name. Skipped due to file size or read errors: ",
+ "Совпадений нет": "No matches",
+ "Нет исходника": "No source",
+ "Сначала подключи проект": "Connect a project first",
+ "Выполняется…": "Working…",
+ "Скачивание и проверка модели…": "Downloading and verifying the model…",
+ "Загружено ": "Downloaded ",
+ " МиБ из ≈ ": " MiB of ≈ ",
+ " МиБ": " MiB",
+ "Сохранено": "Saved",
+ "Проверка модели…": "Checking model…",
+ "Активна": "Active",
+ "Переключить": "Switch",
+ "Скачать и включить · ": "Download and enable · ",
+ "На диске": "On disk",
+ "Для загрузки": "Available",
+ " МиБ · ": " MiB · ",
+ " измерений": " dimensions",
+ "Сейчас используется ": "Current model · ",
+ "По смыслу · ": "Semantic · ",
+ " · недоступен": " · unavailable",
+ "Пересканировать": "Rescan",
+ "Отключить": "Disconnect",
+ "Отключить ": "Disconnect ",
+ "? Файлы и кеш сохранятся.": "? Files and cache will be kept.",
+ "настроено": "configured",
+ "найден": "detected",
+ "не обнаружен": "not detected",
+ "Подключить": "Connect",
+ " МиБ   ·   CPU ": " MiB   ·   CPU ",
+ "%   ·   Индекс ": "%   ·   Index ",
+ "Сбросить локальную статистику?": "Reset local analytics?",
+ "Служба недоступна": "Service unavailable"
+}
+const tr=t=>en?(strings[t]??t):t
+const usages={hybrid:'Two models search names and signatures. Results are combined by rank.',e5:'Everyday multilingual queries, including Russian. Default model.','e5-base':'Multilingual task descriptions. Uses more memory than E5 Small.','jina-code':'Code and signature search. English queries work best.',mini:'The smallest model. Short English queries.'}
+const relation=t=>en?t.replaceAll('_',' '):({calls:'вызов',possible_call:'возможный вызов',contains:'содержит'})[t]||t
+const kind=t=>en?t.replaceAll('_',' '):({file:'файл',class:'класс',interface:'интерфейс',method:'метод',function:'функция',struct:'структура',variable:'переменная',type:'тип',trait:'трейт',enum:'перечисление',const:'константа',constructor:'конструктор',local:'локальная функция'})[t.split('_')[0]]||t
+document.documentElement.lang=en?'en':'ru'
+const language=document.getElementById('lang');language.value=en?'en':'ru'
+language.onchange=()=>{
+ if(document.getElementById('memo').value!==original&&!confirm(en?'Discard unsaved decisions?':'Отменить несохранённые изменения решений?')){language.value=en?'en':'ru';return}
+ localStorage.setItem('atlas.language',language.value);location.reload()
+}
+if(en){
+ const walker=document.createTreeWalker(document.documentElement,NodeFilter.SHOW_TEXT)
+ while(walker.nextNode()){const n=walker.currentNode;if(n.parentElement.matches('script,style'))continue;n.nodeValue=tr(n.nodeValue)}
+ for(const e of document.querySelectorAll('[placeholder],[aria-label]'))for(const k of ['placeholder','aria-label'])if(e.hasAttribute(k))e.setAttribute(k,tr(e.getAttribute(k)))
+}
+
+const $=id=>document.getElementById(id)
+let seq=0, timer, selected
+function row(n,label=''){
+ const e=document.createElement('button');e.textContent=label+n.name
+ const s=document.createElement('small');s.textContent=n.file+':'+n.line;e.append(s)
+ e.onclick=()=>load(n.id);if(n.id===selected)e.className='active';return e
+}
+async function load(id){
+ const tick=++seq
+ try{
+ const d=await (await fetch('/api?'+new URLSearchParams({root:$('projects').value,q:$('query').value,id:id??'',semantic:$('searchMode').value,source:1,depth:$('mode').value?3:1,mode:$('mode').value}))).json()
+ if(tick!==seq)return
+ if(d.error)throw Error(d.error)
+ $('projects').replaceChildren(...d.projects.map(p=>new Option(p.split('/').pop(),p,false,p===d.root)))
+ $('stats').textContent='●  '+(en?'LOCAL':'ЛОКАЛЬНО')+'  ·  0.4.0'
+ $('modelProgress').textContent=tr('Векторы проекта · ')+d.embedded+tr(' из ')+d.files
+ $('overview').replaceChildren(...[[d.files,tr('Файлы')],[d.nodes,tr('Узлы')],[d.edges,tr('Связи¹')],[d.embedded+'/'+d.files,tr('Векторы')],[d.restored,tr('Из кеша при загрузке')]].map(([count,label])=>{const el=document.createElement('div'),b=document.createElement('b'),s=document.createElement('small');b.textContent=count;s.textContent=label;el.append(b,s);return el}))
+ if($('memroot').textContent!==d.root||$('memo').value===original||$('memo').value===d.memory){$('memroot').textContent=d.root;original=d.memory;$('memo').value=original}
+ $('notes').textContent=(d.memory||tr('Решений пока нет.'))+'\n'+d.api_links.map(x=>x.file+' ↔ '+x.peer_file+'   '+x.route).join('\n')+tr('\n¹ Содержимое файлов и вызовы с совпадением имени. HTTP, события и RPC сопоставляются по пути или имени. Пропущено по размеру или чтению: ')+d.skipped
+ if(d.embedded<d.files)setTimeout(()=>{if(tick===seq)load(selected)},3000)
+ const n=d.symbol; selected=n?.id
+ $('hits').replaceChildren(...d.hits.map(x=>row(x)))
+ $('title').textContent=n?.name||tr('Совпадений нет')
+ $('file').textContent=n?kind(n.kind)+' · '+n.file+':'+n.line:''
+ $('code').textContent=d.source||tr('Нет исходника')
+ $('links').replaceChildren(...(d.links||[]).map(l=>row(l.node,l.depth+' '+(l.out?'→ ':'← ')+relation(l.type)+' · ')))
+ $('map').replaceChildren()
+ if(!d.links?.length)return
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 760 290');$('map').append(svg)
+ function add(tag,attrs,parent=svg){const el=document.createElementNS(svg.namespaceURI,tag);for(const k in attrs)el.setAttribute(k,attrs[k]);parent.append(el);return el}
+ function node(a,x,y,c){const g=add('g',{});g.onclick=()=>load(a.id);add('rect',{x:x-108,y:y-18,width:216,height:36,rx:9,fill:'#20313c',stroke:c},g);add('text',{x,y:y+5,'text-anchor':'middle',fill:c,'font-size':13},g).textContent=a.name.slice(0,27)}
+ d.links.filter(l=>l.depth===1).slice(0,10).forEach(({node:a,out},j)=>{const x=j%2?637:123,y=34+55*Math.floor(j/2),c=out?'#81ecc6':'#9abfff';add('line',{x1:380,y1:145,x2:x,y2:y,stroke:c});node(a,x,y,c)})
+ node(n,380,145,'#fafafa')
+ }catch(e){$('stats').textContent=String(e)}
+}
+$('query').oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>load(),180)}
+$('searchMode').onchange=()=>load();$('projects').onchange=()=>load();$('mode').onchange=()=>load(selected);
+let state, original='', tab='graph'
+function show(t){
+ tab=t
+ history.replaceState(null,'','#'+t)
+ for(const el of document.querySelectorAll('.panel'))el.hidden=el.id!==t
+ for(const btn of document.querySelectorAll('nav button'))btn.classList.toggle('active',btn.dataset.tab===t)
+ if(t==='skills'||t==='analytics'||t==='agents'||t==='repos')refresh()
+ if(t==='graph'&&!state?.ready.length&&state){show('repos');return}
+ if(t==='memory'&&!$('projects').value)$('banner').textContent=tr('Сначала подключи проект')
+}
+for(const btn of document.querySelectorAll('nav button'))btn.onclick=()=>show(btn.dataset.tab)
+function el(tag,text){const e=document.createElement(tag);e.textContent=text;return e}
+function action(text,fn){const b=el('button',text);b.onclick=fn;return b}
+function message(t){$('banner').textContent=t}
+async function change(op,data={}){
+ message(tr('Выполняется…'))
+ try{
+ if(op==='settings'&&data.model!==state.model){
+ message(tr('Скачивание и проверка модели…'))
+ const poll=setInterval(async()=>{
+ try{
+ const v=await(await fetch('/progress/'+data.model)).json()
+ if(switching)message(tr('Загружено ')+(v.bytes/1048576).toFixed(1)+tr(' МиБ из ≈ ')+state.catalog.find(m=>m.id===data.model).mib+tr(' МиБ'))
+ }catch{}
+ },1200)
+ try{
+ const download=await fetch('/manage',{method:'POST',headers:{'X-Atlas':'manage'},body:JSON.stringify({op:'download',model:data.model})})
+ const info=await download.json();if(info.error)throw Error(info.error)
+ }finally{clearInterval(poll)}
+ }
+ const r=await fetch('/manage',{method:'POST',headers:{'X-Atlas':'manage','Content-Type':'application/json'},body:JSON.stringify({op,...data})})
+ if(!r.ok)throw Error('HTTP '+r.status)
+ const x=await r.json();if(x.error)throw Error(x.error)
+ await refresh(true);message(tr('Сохранено'))
+ if(op==='add'){$('projects').value=state.ready.includes(data.root)?data.root:state.ready.at(-1);$('query').value='';show('graph')}
+ if(op==='skill')return; if(state.ready.length)await load()
+ else{$('overview').replaceChildren();$('projects').replaceChildren();$('memo').value='';$('memroot').textContent='';show('repos')}
+ }catch(e){message(e.message)}
+}
+let switching=false, catalogKey=''
+function chosen(){return state.catalog.find(m=>m.id===document.querySelector('input[name=encoder]:checked')?.value)}
+function updateButton(){
+ for(const radio of document.querySelectorAll('input[name=encoder]'))radio.disabled=switching
+ const m=chosen();if(!m)return
+ $('modelSave').disabled=switching||m.id===state.model
+ $('modelSave').textContent=switching?tr('Проверка модели…'):m.id===state.model?tr('Активна'):m.local?tr('Переключить'):tr('Скачать и включить · ')+m.mib+tr(' МиБ')
+}
+function renderModels(s,force){
+ const key=JSON.stringify([s.model,s.catalog])
+ if(force||(!switching&&key!==catalogKey)){
+ catalogKey=key
+ $('choices').replaceChildren(...s.catalog.map(m=>{
+ const box=el('div',''),label=el('label',''),radio=document.createElement('input')
+ box.className='choice';radio.type='radio';radio.name='encoder';radio.value=m.id;radio.checked=m.id===s.model;radio.onchange=updateButton
+ label.append(radio,m.label)
+ const link=el('a','Hugging Face ↗');if(!m.repo)link.hidden=true;else link.href='https://huggingface.co/'+m.repo;link.target='_blank';link.rel='noopener noreferrer'
+ box.append(label,el('small',(m.id===s.model?tr('Активна'):m.local?tr('На диске'):tr('Для загрузки'))+' · '+m.mib+tr(' МиБ · ')+m.dimensions+tr(' измерений')),el('p',en?usages[m.id]:m.usage),link)
+ return box
+ }))
+ }
+ const name=s.catalog.find(m=>m.id===s.model)?.label||s.model
+ $('current').textContent=tr('Сейчас используется ')+name
+ $('searchMode').options[1].textContent=tr('По смыслу · ')+name
+ updateButton()
+}
+async function refresh(force=false){
+ const s=await (await fetch('/status')).json();state=s
+ $('proposal').hidden=!s.pending;$('proposed').textContent=s.pending||''
+ $('stats').textContent='●  '+(en?'LOCAL':'ЛОКАЛЬНО')+'  ·  '+s.version
+ if(force){$('maxKiB').value=s.settings.max_kib||4096;$('exclude').value=s.settings.exclude||'';$('budget').value=s.settings.budget||3000}
+ renderModels(s,force)
+ $('command').textContent=JSON.stringify({command:s.command,args:['mcp']},null,2)
+ $('roots').replaceChildren(...s.roots.map(root=>{
+ const row=el('div','');row.className='item'
+ row.append(el('span',root+(s.ready.includes(root)?'':tr(' · недоступен'))),action(tr('Пересканировать'),()=>change('sync',{root})),action(tr('Отключить'),()=>{if(confirm(tr('Отключить ')+root+tr('? Файлы и кеш сохранятся.')))change('remove',{root})}));return row
+ }))
+ $('integrations').replaceChildren(...Object.entries(s.agents).map(([agent,x])=>{
+ const row=el('div','');row.className='item';const name=({dsh:'DeepSeek Harness',codex:'Codex',cursor:'Cursor',claude:'Claude Code'})[agent]
+ row.append(el('span',name+' · '+(x.configured?tr('настроено'):x.detected?tr('найден'):tr('не обнаружен'))),action(x.configured?tr('Отключить'):tr('Подключить'),()=>change('agent',{agent,enable:!x.configured})));return row
+ }))
+ $('skillRows').replaceChildren(...['atlas-code','atlas-review'].map(skill=>{
+ const row=el('div','');row.className='item'
+ const title=skill==='atlas-code'?(en?'Automatic code context':'Автоподбор контекста'):(en?'Change review and tests':'Проверка изменений и тестов')
+ const active=s.skills[skill]
+ const info=el('span',title)
+ info.append(el('small',skill+' · '+(active?(en?'Installed':'Установлен'):(en?'Not installed':'Не установлен'))))
+ row.append(info,action(active?(en?'Remove':'Удалить'):(en?'Install':'Установить'),()=>change('skill',{skill,enable:!active})))
+ return row
+ }))
+ $('hookStatus').textContent=s.skills.hook?(en?'Desktop request hook installed':'Обработчик запросов Desktop установлен'):(en?'Desktop request hook not installed locally':'Локальный обработчик запросов Desktop не установлен')
+ $('resources').textContent='RAM '+Math.round(s.rss/1048576)+tr(' МиБ   ·   CPU ')+Number(s.cpu||0).toFixed(1)+tr('%   ·   Индекс ')+(s.disk/1048576).toFixed(1)+tr(' МиБ')
+ $('counts').replaceChildren(...Object.entries(s.metrics).map(([name,v])=>{const r=el('tr','');for(const t of [name,v.calls,v.errors,v.tokens,v.trimmed,(v.ms/v.calls).toFixed(1)])r.append(el('td',t));return r}))
+ if(!s.ready.length) {$('projects').disabled=true; $('overview').replaceChildren();if(tab==='graph')show('repos')}else $('projects').disabled=false
+}
+$('add').onsubmit=e=>{e.preventDefault();change('add',{root:$('path').value.trim()})}
+$('accept').onclick=()=>change('add',{root:state.pending})
+$('reject').onclick=()=>change('reject')
+$('save').onclick=()=>change('memory',{root:$('projects').value,text:$('memo').value,previous:original})
+$('prefs').onclick=()=>{if($('budget').reportValidity()&&$('maxKiB').reportValidity())change('settings',{max_kib:+$('maxKiB').value,exclude:$('exclude').value,budget:+$('budget').value,model:state.model})}
+$('modelSave').onclick=async()=>{
+ const model=chosen().id;switching=true;updateButton()
+ try{await change('settings',{exclude:state.settings.exclude||'',budget:state.settings.budget||3000,model})}
+ finally{switching=false;updateButton()}
+}
+$('clear').onclick=()=>{if(confirm(tr('Сбросить локальную статистику?')))change('reset')}
+refresh(true).then(()=>{if(state.ready.length)load()}).catch(e=>message(e.message))
+setInterval(()=>{if(!document.hidden&&!switching)refresh().catch(()=>message(tr('Служба недоступна')))},10000)
+if(['models','skills','agents','settings','analytics','repos'].includes(location.hash.slice(1)))show(location.hash.slice(1))
+</script></html>
