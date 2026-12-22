@@ -102,6 +102,18 @@ fn persistence() {
     assert!(full["source"].as_str().unwrap().contains("orders"));
     let short = call(h, "get_task_context", json!({"q":"where is orders"}));
     assert!(!short.contains("source") && short.contains("orders"));
+    let suggest = || {
+        serde_json::from_str::<Value>(&call(
+            h,
+            "get_task_context",
+            json!({"q":"orders","session_id":"flow","token_budget":4000}),
+        ))
+        .unwrap()
+    };
+    let next = suggest()["next_symbol"].as_u64().unwrap();
+    let linked = call(h, "get_symbol", json!({"id":next,"session_id":"flow"}));
+    assert!(linked.contains("entry"));
+    assert_ne!(suggest()["next_symbol"], next);
     let links = call(h, "api_links", json!({}));
     assert!(
         links.contains("orders.created")
@@ -142,7 +154,48 @@ fn persistence() {
     assert!(call(h, "get_architecture", json!({})).contains("\"embedded\":1"));
     drop(service);
     fs::write(a.join("other.rs"), "fn offline_edit() {}\n#[test] fn checks_edit(){offline_edit();}\nfn getUserPermissions() {}").unwrap();
+    let body = format!(
+        "fn session_demo() {{\n{}\n}}",
+        (0..32)
+            .map(|i| format!("    work({i});"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    fs::write(a.join("demo.rs"), &body).unwrap();
     let service = start(h);
+    let read = |extra: Value| {
+        let mut args = json!({"session_id":"alpha","q":"session_demo","token_budget":2000});
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_str::<Value>(&call(h, "get_symbol", args)).unwrap()
+    };
+    let first = read(json!({}));
+    assert_eq!(first["source"], body);
+    let rev = first["revision"].as_str().unwrap();
+    let repeat = read(json!({"known_revision":rev}));
+    assert_eq!(repeat["unchanged"], true);
+    assert!(repeat.get("source").is_none());
+    for extra in [
+        json!({"known_revision":rev,"session_id":"beta"}),
+        json!({"known_revision":rev,"force_source":true}),
+        json!({"known_revision":rev,"format":"full"}),
+        json!({}),
+        json!({"known_revision":"stale"}),
+    ] {
+        assert_eq!(read(extra)["source"], body);
+    }
+    assert!(read(json!({"token_budget":70})).get("revision").is_none());
+    let changed = body.replace("work(9);", "work(900);");
+    fs::write(a.join("demo.rs"), &changed).unwrap();
+    let patch = read(json!({"known_revision":rev}));
+    assert_eq!(patch["base_revision"], rev, "{patch}");
+    assert_eq!(patch["edits"][0]["line"], 11);
+    assert_eq!(patch["edits"][0]["insert"][0], "    work(900);");
+    assert_eq!(
+        read(json!({"known_revision":patch["revision"],"reset_session":true}))["source"],
+        changed
+    );
     let d = call(h, "get_architecture", json!({}));
     assert!(
         d.contains("Keep V2 endpoints")

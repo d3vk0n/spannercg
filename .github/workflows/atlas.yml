@@ -28,7 +28,7 @@ jobs:
       - run: cargo build --locked --release
       - run: cargo test --locked --release --bin atlas-local
       - run: node scripts/pack.mjs
-      - run: node scripts/plugin-smoke.mjs dist/dsh-atlas-local-0.5.0.tgz
+      - run: node scripts/plugin-smoke.mjs dist/dsh-atlas-local-0.6.0.tgz
       - shell: bash
         run: |
           mkdir binaries

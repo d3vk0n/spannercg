@@ -38,6 +38,8 @@ try{
  assert.equal(decision.messages.length,2)
  assert.match(decision.messages[1].content[0].text,/atlasExample/)
  assert.doesNotMatch(decision.messages[1].content[0].text,/return 42/)
+ const visible=await preStep(request,async()=>decision)
+ assert.equal(visible.messages.length,2)
  const next=async()=>({...decision,messages:decision.messages.slice(0,1)})
  const cancelled=await preStep({...request,signal:AbortSignal.abort()},next)
  assert.equal(cancelled.messages.length,1)

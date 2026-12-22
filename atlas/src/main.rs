@@ -5,6 +5,7 @@ mod control;
 mod economy;
 mod performance;
 mod search;
+mod session;
 mod setup;
 mod skills;
 #[cfg(unix)]
@@ -134,6 +135,7 @@ fn main() {
     }
     let mut sys = sysinfo::System::new();
     let mut app = App {
+        sessions: Default::default(),
         metrics_dirty: false,
         metrics: control::read("metrics.json"),
         graphs: Default::default(),
@@ -265,6 +267,7 @@ fn main() {
             }
             false
         });
+        app.sessions.expire();
         let event = events.recv_timeout(Duration::from_millis(if embed { 1 } else { 50 }));
         if let Ok(Event::Local(mut stream, m)) = event {
             if m["method"] == "atlas/context" {

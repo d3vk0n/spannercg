@@ -7,6 +7,7 @@ use std::{
 };
 use tokenizers::Tokenizer;
 pub struct App {
+    pub(crate) sessions: crate::session::Sessions,
     pub metrics: Value,
     pub metrics_dirty: bool,
     pub graphs: BTreeMap<String, Graph>,

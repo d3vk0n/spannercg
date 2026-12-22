@@ -260,7 +260,7 @@ async function load(id){
  if(tick!==seq)return
  if(d.error)throw Error(d.error)
  $('projects').replaceChildren(...d.projects.map(p=>new Option(basename(p),p,false,p===d.root)))
- $('stats').textContent='●  '+(en?'LOCAL':'ЛОКАЛЬНО')+'  ·  0.5.0'
+ $('stats').textContent='●  '+(en?'LOCAL':'ЛОКАЛЬНО')+'  ·  0.6.0'
  $('modelProgress').textContent=tr('Векторы проекта · ')+d.embedded+tr(' из ')+d.files
  renderCards(d.root,d)
  if($('memroot').textContent!==d.root||$('memo').value===original||$('memo').value===d.memory){$('memroot').textContent=d.root;original=d.memory;$('memo').value=original}
@@ -453,6 +453,11 @@ function renderPerformance(s){
  const v=p.cache[key],n=v.hits+v.misses
  card(labels[i],(n?(100*v.hits/n).toFixed(1)+'%':'—')+' · '+mib(v.bytes))
  })
+ if(p.sessions){
+  card(en?'Unchanged snippets':'Повторы кода',String(p.sessions.unchanged))
+  card(en?'Source patches':'Ответы с изменениями',String(p.sessions.patches))
+  card(en?'Tokens saved by reuse':'Сэкономлено на повторах',String(p.sessions.saved))
+ }
  card(en?'Indexed functions':'Функций с векторами',String(p.functions))
  card(en?'Vector memory':'Память векторов',mib(p.vector_bytes))
  card(en?'Pending embeddings':'В очереди',String(p.pending))

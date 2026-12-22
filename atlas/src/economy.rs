@@ -55,7 +55,10 @@ impl Plan {
             });
         let compact = mode == "compact";
         let full = mode == "full";
-        let adaptive = !full && tool == "get_task_context" && a["references_only"] != true;
+        let adaptive = !full
+            && tool == "get_task_context"
+            && a["references_only"] != true
+            && a["force_source"] != true;
         let intent = intent(a["q"].as_str().unwrap_or(""));
         let mut args = a.clone();
         let (cap, alternatives, depth) = if compact {
@@ -139,6 +142,7 @@ impl Plan {
             rows.sort_by_key(|r| r["hits"][0][0].as_u64());
             return json!(rows);
         }
+        let session = self.args["session_id"].is_string();
         if self.adaptive
             || (self.compact
                 && matches!(
@@ -163,16 +167,16 @@ impl Plan {
             }
             for key in ["primary", "symbol"] {
                 if let Some(n) = v.get_mut(key) {
-                    trim(n);
+                    trim(n, session);
                 }
             }
             for key in ["dependencies", "alternatives", "links"] {
                 if let Some(list) = v.get_mut(key).and_then(Value::as_array_mut) {
                     for item in list {
                         if key == "alternatives" {
-                            trim(item)
+                            trim(item, false)
                         } else if let Some(n) = item.get_mut("node") {
-                            trim(n)
+                            trim(n, session)
                         }
                     }
                 }
@@ -181,9 +185,12 @@ impl Plan {
         v
     }
 }
-fn trim(n: &mut Value) {
+fn trim(n: &mut Value, session: bool) {
     if let Some(obj) = n.as_object_mut() {
-        obj.retain(|k, _| matches!(k.as_str(), "id" | "file" | "line" | "name"));
+        obj.retain(|k, _value| {
+            matches!(k.as_str(), "id" | "file" | "line" | "name")
+                || (session && (k == "end" || (k == "test" && _value == true)))
+        });
     }
 }
 #[test]

@@ -1,6 +1,6 @@
 {
   "name":"dsh-atlas-local",
-  "version":"0.5.0",
+  "version":"0.6.0",
   "description":"Local code graph, semantic search and project memory for DeepSeek Harness",
   "type":"module",
   "main":"index.mjs",

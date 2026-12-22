@@ -81,6 +81,7 @@ pub fn status(app: &App, sys: &mut System) -> Value {
     }
     perf["vector_bytes"] = json!(bytes);
     perf["functions"] = json!(functions);
+    perf["sessions"] = app.sessions.stats();
     perf["pending"] = json!(pending);
     json!({"performance":perf,"summaries":summaries,"version":env!("CARGO_PKG_VERSION"),"roots":roots(),"pending":read("pending.json")["root"],"settings":settings(),"catalog":crate::catalog::list(),"model":app.model.name,"metrics":app.metrics,"rss":proc.map(|p|p.memory()),"cpu":proc.map(|p|p.cpu_usage()),"disk":disk,"skills":crate::skills::status(),"agents":crate::setup::agents(),"command":std::env::current_exe().ok(),"ready":app.graphs.keys().collect::<Vec<_>>()})
 }
@@ -205,6 +206,7 @@ pub fn manage(
         "agent" => crate::setup::agent(a["agent"].as_str().unwrap_or(""), a["enable"] == true)?,
         "reset" => {
             crate::performance::reset();
+            app.sessions = Default::default();
             app.metrics = json!({});
             write("./metrics.json", &app.metrics)?
         }

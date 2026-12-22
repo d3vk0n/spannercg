@@ -1,4 +1,4 @@
-# Atlas 0.5.0 · Local code graph for DeepSeek Harness
+# Atlas 0.6.0 · Local code graph for DeepSeek Harness
 
 [Русский](README.md) · **English**
 
@@ -31,14 +31,14 @@ Check **Statistics** for activity. In the graph, search by meaning or symbol nam
 If you already have the native archive, run these commands from its directory.
 
 ```sh
-tar -xzf atlas-0.5.0-darwin-arm64.tar.gz
+tar -xzf atlas-0.6.0-darwin-arm64.tar.gz
 ./atlas install
 ```
 
 For the darwin-arm64 npm archive, use Node.js 22.19+ and npm.
 
 ```sh
-npx --yes --package=./dsh-atlas-local-0.5.0.tgz atlas install
+npx --yes --package=./dsh-atlas-local-0.6.0.tgz atlas install
 ```
 
 Both commands install the standalone service. Choose one installation method. Models download separately.
@@ -74,7 +74,7 @@ On Unix, use `~/.local/bin/atlas` if the command is missing from PATH. On Window
 
 Use `install --no-dsh` to skip Harness setup. Codex and Claude Code require their CLI on the service PATH.
 
-To upgrade from 0.4.x, run `./atlas update` from the new native archive and restart Harness. For source builds, run `./target/release/atlas-local update` after rebuilding. Bundle users should update through Harness. Version 0.5.0 sends requests directly to Rust over a local socket and computes E5 and Jina query embeddings in parallel.
+To upgrade from 0.4.x / 0.5.x, run `./atlas update` from the new native archive and restart Harness. For source builds, run `./target/release/atlas-local update` after rebuilding. Bundle users should update through Harness. Version 0.6.0 sends requests directly to Rust over a local socket and computes E5 and Jina query embeddings in parallel.
 
 ## Embedding models
 
@@ -105,7 +105,17 @@ Back up `projects.txt`, `settings.json` and `data/` under `~/.local/share/atlas`
 
 Tree-sitter parses JS/JSX, TS/TSX, Python, Rust, Go, Java, C, C++, C#, PHP and Ruby. Atlas reads RPC names from .proto files, respects ignore rules and skips hidden, internal and selected dependency directories. It resolves calls by name, preferring the current file. Verify inferred HTTP, event and RPC links against source. The graph displays up to 150 neighbors and five levels. `review_changes` covers tracked changes relative to HEAD.
 
-## Context profiles in 0.5.0
+## Reusing source in 0.6.0
+
+For `get_symbol` and `get_task_context`, supply a unique per-chat `session_id` of up to 128 bytes. Keep the first `revision` with its complete `source`. On a subsequent read of the same symbol, send that value as `known_revision` only while the source remains available. A session ID alone never confirms visibility. Clients omitting the new fields keep the previous behavior.
+
+- Reuse the base for `unchanged: true`. For `base_revision` and `edits`, verify the base and apply changes in the supplied order. Each `line` is one-based relative to the source snippet. Remove `delete` lines there and insert the lines from `insert`. Edits run bottom to top. Adopt the new `revision` only after reconstructing the text.
+- After compaction omit `known_revision` or send `reset_session: true` to clear the session for this project. To reread code use `force_source: true` without `references_only` and with sufficient budget. Explicit `format: "full"` bypasses patches.
+- Atlas only substitutes shorter responses. Oversized or clipped snippets cannot become bases. `next_symbol` suggests a related unseen ID for `get_symbol`, favoring tests and nearby calls.
+- Up to 512 entries hold line fingerprints in RAM without source copies. Entries are scoped by project, chat and symbol. They expire after 30 minutes idle, a restart or an analytics reset. [Analytics](http://127.0.0.1:17843/#analytics) tracks reuse, patches and response tokens saved since startup. This counter excludes request overhead and first-response metadata.
+- Harness skips identical Atlas hints still present in visible messages. Restart Harness or reconnect MCP after updating to refresh the tool schema.
+
+## Context profiles in 0.6.0
 
 Choose a profile in [Settings](http://127.0.0.1:17843/#settings). Existing settings are preserved. Defaults are Balanced and a 32 MiB cache.
 
@@ -149,7 +159,7 @@ Run from the atlas directory. Packaging requires Node.js.
 cargo build --release --locked
 cargo test --release --locked --bin atlas-local
 node scripts/pack.mjs
-node scripts/plugin-smoke.mjs dist/dsh-atlas-local-0.5.0.tgz
+node scripts/plugin-smoke.mjs dist/dsh-atlas-local-0.6.0.tgz
 ```
 
 For the Unix persistence test, run `target/release/atlas-local assets` before `cargo test --release --locked`. The [packaging workflow](../.github/workflows/atlas.yml) targets macOS and Linux on arm64/x64 and Windows on x64. Only macOS arm64 has been verified locally. See [catalog.rs](src/catalog.rs), [setup.rs](src/setup.rs) and [assets.sha256](assets.sha256) for asset versions and checksums.

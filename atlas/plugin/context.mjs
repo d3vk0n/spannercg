@@ -45,6 +45,8 @@ export function attach(ctx,command,enabled=()=>true,home=process.env.ATLAS_HOME|
    if(!text)return decision
    const note=await localQuery(home,ctx.workingDirectory.get(agent.session),text.slice(0,2000),signal)
    if(!note||signal?.aborted||!note.startsWith('Atlas local matches '))return decision
+   // The visible message list is authoritative, also after compaction.
+   if(decision.messages.some(m=>m.source?.kind==='atlas-local-context'&&m.content?.some(x=>x.type==='text'&&x.text===note)))return decision
    const extra=Object.freeze({role:'user',id:randomUUID(),source:{kind:'atlas-local-context',form:'snapshot',sections:[{name:'atlas-local-context',text:note}]},content:[{type:'text',text:note}]})
    return {...decision,messages:decision.messages.concat(extra)}
   }catch{return decision}
