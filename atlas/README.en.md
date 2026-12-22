@@ -105,6 +105,17 @@ Back up `projects.txt`, `settings.json` and `data/` under `~/.local/share/atlas`
 
 Tree-sitter parses JS/JSX, TS/TSX, Python, Rust, Go, Java, C, C++, C#, PHP and Ruby. Atlas reads RPC names from .proto files, respects ignore rules and skips hidden, internal and selected dependency directories. It resolves calls by name, preferring the current file. Verify inferred HTTP, event and RPC links against source. The graph displays up to 150 neighbors and five levels. `review_changes` covers tracked changes relative to HEAD.
 
+### Local change analysis
+
+Call `review_changes` with the absolute Git directory root in `root`. To focus on one file, set `q` to a path substring such as `src/query.rs` and `token_budget` to 2000. Atlas compares the working tree with HEAD, including staged changes. New files appear after `git add`. Renames appear as removal and addition.
+
+- Inspect `symbols` for added and removed declarations, signature edits and body changes. Read the range from `line` to `end` in the working tree or in HEAD for removals. `likely_public` uses language conventions and visibility markers.
+- `possible_incompatible` highlights calls to removed targets and potential argument count mismatches. `callers` lists call sites. `related_tests` follows reverse calls up to three hops. Each group includes a count and up to six examples.
+- Check `calls_added` and `calls_removed` for changed dependencies. File entries include detected import, HTTP, event and RPC changes. `possible_affected_routes` lists candidate provider endpoints in the same file.
+- Verify findings against source. Name matching can confuse overloads, dynamic calls and unrelated methods. Run type checks and tests separately. Watch for `skipped`, `parse_errors`, `partial` and `truncated` flags.
+
+The analysis runs locally without an LLM request. MCP output can expose paths, signatures, names and imports to your model provider. Token cost depends on response size.
+
 The dashboard binds to 127.0.0.1 and can display source to local processes without a password. Keep it off tunnels and reverse proxies. On macOS, check protected folder permissions, port 17843, `atlas doctor` and `~/.local/share/atlas/atlas.log` if indexing fails.
 
 ## Build and test

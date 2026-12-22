@@ -32,7 +32,7 @@ const TOOLS: [(&str, &str); 14] = [
     ),
     (
         "review_changes",
-        "Tracked Git changes and potential callers by file.",
+        "Tracked changes vs HEAD. Heuristic signatures, callers, arity risks, tests and routes. Optional q filters by file path. Verify against source.",
     ),
     (
         "api_links",

@@ -167,10 +167,24 @@ fn metadata(n: Node, s: &str, ext: &str, name: &str) -> (bool, String) {
     }
     (test, doc)
 }
-fn visit(ext: &str, n: Node, s: &str, syms: &mut Vec<Symbol>, mut parent: usize, depth: usize) {
+pub(crate) mod review;
+fn visit(ext: &str, n: Node, s: &str, syms: &mut Vec<Symbol>, parent: usize, depth: usize) {
+    walk(ext, n, s, syms, parent, depth, &mut |_, _, _| {});
+}
+// Review observes exact declaration spans and call sites without changing stored snapshots.
+fn walk(
+    ext: &str,
+    n: Node,
+    s: &str,
+    syms: &mut Vec<Symbol>,
+    mut parent: usize,
+    depth: usize,
+    observe: &mut impl FnMut(Node, usize, Option<&str>),
+) {
     if depth > 350 {
         return;
     }
+    let original_parent = parent;
     let k = n.kind();
     if matches!(
         k,
@@ -288,12 +302,16 @@ fn visit(ext: &str, n: Node, s: &str, syms: &mut Vec<Symbol>, mut parent: usize,
                 ..Default::default()
             });
         } else if !name.is_empty() {
+            observe(n, parent, Some(&name));
             syms[parent].calls.insert(name);
         }
     }
+    if parent != original_parent {
+        observe(n, parent, None);
+    }
     let mut c = n.walk();
     for child in n.named_children(&mut c) {
-        visit(ext, child, s, syms, parent, depth + 1)
+        walk(ext, child, s, syms, parent, depth + 1, observe)
     }
 }
 static ROUTE: LazyLock<Regex> =
@@ -308,8 +326,13 @@ static RPC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\brpc\s+(\w+)\s*\(")
 static CLIENT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b\w*(?:client|stub)\.(\w+)\s*\(").unwrap());
 fn routes(s: &str) -> Vec<(String, bool)> {
+    routes_where(s, |_| true)
+}
+fn routes_where(s: &str, accept: impl Fn(usize) -> bool) -> Vec<(String, bool)> {
+    let code = |m: &regex::Captures<'_>| accept(m.get(0).unwrap().start());
     ROUTE
         .captures_iter(s)
+        .filter(code)
         .filter_map(|m| {
             let fun = m[1].to_lowercase();
             let (obj, verb) = fun.rsplit_once('.').unwrap_or(("", &fun));
@@ -329,7 +352,7 @@ fn routes(s: &str) -> Vec<(String, bool)> {
                 server,
             ))
         })
-        .chain(EVENT.captures_iter(s).map(|m| {
+        .chain(EVENT.captures_iter(s).filter(code).map(|m| {
             (
                 format!("event:{}", &m[2]),
                 matches!(m[1].to_lowercase().as_str(), "on" | "subscribe" | "consume"),
@@ -337,11 +360,13 @@ fn routes(s: &str) -> Vec<(String, bool)> {
         }))
         .chain(
             RPC.captures_iter(s)
+                .filter(code)
                 .map(|m| (format!("rpc:{}", m[1].to_lowercase()), true)),
         )
         .chain(
             CLIENT
                 .captures_iter(s)
+                .filter(code)
                 .map(|m| (format!("rpc:{}", m[1].to_lowercase()), false)),
         )
         .take(256)

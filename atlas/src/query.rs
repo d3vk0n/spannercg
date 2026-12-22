@@ -4,7 +4,6 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::Path,
-    process::Command,
 };
 use tokenizers::Tokenizer;
 pub struct App {
@@ -140,6 +139,9 @@ impl App {
             })
             .ok_or("Select root")?;
         let g = self.graphs.get(root).ok_or("Unknown project")?;
+        if tool == "review_changes" {
+            return review::changes(root, g, a["q"].as_str().unwrap_or(""));
+        }
         let refs_only = tool == "get_task_context" && a["references_only"] == true;
         let notes = if refs_only {
             String::new()
@@ -183,33 +185,6 @@ impl App {
         }
         if tool == "api_links" {
             return Ok(json!(cross));
-        }
-        if tool == "review_changes" {
-            let out = Command::new("git")
-                .args(["diff", "--name-only", "-z", "HEAD", "--"])
-                .current_dir(root)
-                .output()
-                .map_err(|e| e.to_string())?;
-            if !out.status.success() {
-                return Err("git diff failed".into());
-            }
-            let mut review = vec![];
-            for path in String::from_utf8_lossy(&out.stdout)
-                .split('\0')
-                .filter(|s| !s.is_empty())
-            {
-                let mut impact = HashSet::new();
-                for &id in g.ids.get(path).into_iter().flatten() {
-                    for (b, _, _) in g.adjacent(id, "impact") {
-                        let p = g.nodes[&b]["file"].as_str().unwrap();
-                        if p != path {
-                            impact.insert(p);
-                        }
-                    }
-                }
-                review.push(json!({"file":path,"potential_dependents":impact}))
-            }
-            return Ok(json!(review));
         }
         let raw = a["q"].as_str().unwrap_or("").trim();
         let (relevance, direct) = g.relevance(raw);
@@ -364,15 +339,7 @@ impl App {
         if tool == "find_tests" {
             rel.retain(|l| {
                 let node = &l["node"];
-                let path = node["file"].as_str().unwrap().to_lowercase();
-                node["test"] == true
-                    || path.split('/').any(|p| {
-                        matches!(p, "tests" | "test" | "spec" | "__tests__")
-                            || p.starts_with("test_")
-                            || p.contains(".test.")
-                            || p.contains(".spec.")
-                            || p.contains("_test.")
-                    })
+                node["test"] == true || review::test_path(node["file"].as_str().unwrap())
             })
         }
         if tool == "get_task_context" {

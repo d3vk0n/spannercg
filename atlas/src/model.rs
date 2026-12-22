@@ -171,6 +171,40 @@ pub fn bounded(tok: &Tokenizer, mut v: serde_json::Value, budget: usize) -> Stri
         return original;
     }
     if let Some(items) = v.as_array_mut() {
+        // Preserve the highest-risk change even when a single file exceeds the budget.
+        if items
+            .first()
+            .is_some_and(|x| x.get("potential_dependents").is_some())
+        {
+            for limit in [8, 3, 1] {
+                for file in items.iter_mut() {
+                    for field in [
+                        "symbols",
+                        "potential_dependents",
+                        "routes_added",
+                        "routes_removed",
+                    ] {
+                        if let Some(list) = file.get_mut(field).and_then(|v| v.as_array_mut()) {
+                            list.truncate(limit);
+                        }
+                    }
+                }
+                let mut size = items.len();
+                while size > 0 {
+                    let text = json!({"items":&items[..size],"truncated":true}).to_string();
+                    if count(tok, &text) <= budget {
+                        return text;
+                    }
+                    size /= 2;
+                }
+            }
+            let first = &items[0];
+            let top = &first["symbols"][0];
+            let compact=json!({"file":first["file"],"name":top["name"],"line":top["line"],"change":top["change"],"truncated":true}).to_string();
+            if count(tok, &compact) <= budget {
+                return compact;
+            }
+        }
         let mut size = items.len();
         while size > 0 {
             size = size * 3 / 4;
