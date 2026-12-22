@@ -1,6 +1,9 @@
+mod background;
 mod catalog;
 mod context;
 mod control;
+mod economy;
+mod performance;
 mod search;
 mod setup;
 mod skills;
@@ -137,6 +140,8 @@ fn main() {
         model: model::Model::open().unwrap(),
         tok: tokenizers::Tokenizer::from_file("models/deepseek.json").unwrap(),
     };
+    performance::configure(control::settings()["cache_mib"].as_u64().unwrap_or(32));
+    let mut background = background::Background::start();
     let (tx, rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
         if let Ok(e) = e {
@@ -179,6 +184,7 @@ fn main() {
     let mut dirty = std::collections::HashMap::new();
     let mut embed = true;
     let mut last = Instant::now();
+    let mut metrics_flush = Instant::now();
     loop {
         pending_access.retain(|(root, rx)| {
             match rx.try_recv() {
@@ -269,9 +275,6 @@ fn main() {
                 let _ = write!(stream, "{}", mcp::call(&mut app, m));
             }
             drop(stream);
-            if app.metrics_dirty {
-                app.metrics_dirty = crate::control::write("./metrics.json", &app.metrics).is_err();
-            }
         } else if let Ok(Event::Http(mut req)) = event {
             let manage = req.method() == &tiny_http::Method::Post
                 && req.url() == "/manage"
@@ -313,6 +316,7 @@ fn main() {
                     });
                     continue;
                 }
+                performance::invalidate();
                 let result = parsed.and_then(|a| control::manage(&mut app, &mut watcher, a));
                 embed = true;
                 (
@@ -364,8 +368,13 @@ fn main() {
                     .with_header(Header::from_bytes("X-Frame-Options", "DENY").unwrap()),
             );
         }
+        // Coalesce bursts of MCP calls into a single atomic statistics write.
+        if app.metrics_dirty && metrics_flush.elapsed() >= Duration::from_millis(250) {
+            app.metrics_dirty = control::write("./metrics.json", &app.metrics).is_err();
+            metrics_flush = Instant::now();
+        }
         if embed {
-            embed = app.next_embedding()
+            embed = background.step(&mut app)
         }
     }
 }

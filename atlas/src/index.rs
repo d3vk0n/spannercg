@@ -595,6 +595,9 @@ impl Graph {
                 changed.push(p)
             }
         }
+        if !changed.is_empty() {
+            crate::performance::invalidate();
+        }
         changed
     }
     pub fn adjacent(&self, id: Id, mode: &str) -> Vec<(Id, bool, &'static str)> {

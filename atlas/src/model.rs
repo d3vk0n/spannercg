@@ -143,9 +143,12 @@ impl Runner {
     }
 }
 pub fn count(tok: &Tokenizer, s: &str) -> usize {
-    tok.encode(s, false).unwrap().len()
+    crate::performance::tokens(s, || tok.encode(s, false).unwrap().len())
 }
 pub fn fit(tok: &Tokenizer, s: &str, budget: usize) -> String {
+    if s.is_empty() {
+        return String::new();
+    }
     let enc = tok.encode(s, false).unwrap();
     if enc.len() <= budget {
         return s.into();
@@ -203,6 +206,27 @@ pub fn bounded(tok: &Tokenizer, mut v: serde_json::Value, budget: usize) -> Stri
             let compact=json!({"file":first["file"],"name":top["name"],"line":top["line"],"change":top["change"],"truncated":true}).to_string();
             if count(tok, &compact) <= budget {
                 return compact;
+            }
+        }
+        // A grouped compact search can have all 30 matches in one file.
+        if items.first().is_some_and(|row| row["hits"].is_array()) {
+            loop {
+                let mut shrunk = false;
+                for row in items.iter_mut() {
+                    if let Some(hits) = row["hits"].as_array_mut()
+                        && hits.len() > 1
+                    {
+                        hits.truncate(hits.len().div_ceil(2));
+                        shrunk = true;
+                    }
+                }
+                if !shrunk {
+                    break;
+                }
+                let text = json!({"items":items,"truncated":true}).to_string();
+                if count(tok, &text) <= budget {
+                    return text;
+                }
             }
         }
         let mut size = items.len();

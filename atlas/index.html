@@ -57,13 +57,17 @@ button:disabled{opacity:.55;cursor:default}
 <p id="modelProgress" role="status"></p></div>
 <div id="agents" class="panel" hidden><h2>Подключение через MCP</h2><p>После изменения настроек перезапусти агент. Для Codex и Claude Code требуется доступная в PATH команда CLI.</p><div id="integrations"></div><h3>Первый запрос</h3><pre>Найди точку входа проекта и покажи, кто её вызывает.</pre><p>Команда для других клиентов stdio</p><pre id="command"></pre></div>
 <div id="skills" class="panel" hidden><h2>Навыки DeepSeek Harness</h2><p>Для подключённых проектов контекст подбирается без упоминания Atlas. В запрос к модели могут попасть пути файлов и имена символов. Подключение нового проекта требует подтверждения.</p><div id="skillRows"></div><p id="hookStatus"></p><p>После изменения навыков перезапусти Harness и начни новый чат. Инструкции хранятся в каталоге DeepSeek Harness.</p></div>
-<div id="analytics" class="panel" hidden><h2>Использование Atlas</h2><div id="resources"></div><h3>Экономия контекста</h3>
+<div id="analytics" class="panel" hidden><h2>Использование Atlas</h2><div id="resources"></div><h3>Производительность</h3><div id="perf" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px"></div><p id="estimate"></p><h3>Экономия контекста</h3>
 <div id="savings"><section>Все запросы<div id="globalSaving"></div></section>
 <section id="projectCard"><label for="savingRoot">Проект</label><select id="savingRoot"></select><div id="projectSaving"></div></section></div>
 <p>История до начала учёта по проектам и запросы без проекта входят только в общий итог. «Сокращено» показывает разницу между полным и ограниченным ответом по токенизатору DeepSeek V3.2. Это не оценка стоимости сессии.</p>
-<table><thead><tr><th>Инструмент</th><th>Вызовы</th><th>Ошибки</th><th>Токены</th><th>Сокращено</th><th>Среднее, мс</th></tr></thead><tbody id="counts"></tbody></table>
+<table><thead><tr><th>Инструмент</th><th>Вызовы</th><th>Ошибки</th><th>Токены</th><th>Сокращено</th><th>Среднее, мс</th><th>p95, ms</th></tr></thead><tbody id="counts"></tbody></table>
 <button id="clear">Сбросить счётчики</button></div>
-<div id="settings" class="panel" hidden><h2>Индексация и контекст</h2><label>Исключить каталоги и файлы по имени через запятую<input id="exclude" placeholder="fixtures,generated,cache"></label><label>Максимальный размер файла, КиБ (16–4096)<input id="maxKiB" type="number" min="16" max="4096" required></label><label>Бюджет ответа MCP в токенах<input type="number" id="budget" min="64" max="32000" required></label><button id="prefs">Сохранить настройки</button><p>Диапазон от 64 до 32 000 токенов. Агент может задать бюджет для отдельного запроса. Для диагностики выполни atlas doctor.</p></div>
+<div id="settings" class="panel" hidden><h2>Индексация и контекст</h2><label>Исключить каталоги и файлы по имени через запятую<input id="exclude" placeholder="fixtures,generated,cache"></label><label>Максимальный размер файла, КиБ (16–4096)<input id="maxKiB" type="number" min="16" max="4096" required></label><h3>Режим ответа</h3><label>Профиль<select id="profile"><option value="economy">Экономный</option><option value="balanced">Сбалансированный</option><option value="quality">Максимальное качество</option></select></label>
+<p id="profileNote"></p>
+<label>Кеш, МиБ (0–512, 0 отключает кеш)<input id="cacheMiB" type="number" min="0" max="512" required></label>
+<label>Цена за миллион входных токенов, USD<input id="rate" type="number" min="0" max="1000000" step="any" required></label>
+<label>Бюджет ответа MCP в токенах<input type="number" id="budget" min="64" max="32000" required></label><button id="prefs">Сохранить настройки</button><p>Диапазон от 64 до 32 000 токенов. Агент может задать бюджет для отдельного запроса. Для диагностики выполни atlas doctor.</p></div>
 <div id="graph" class="panel">
 
 <details><summary>Архитектурные решения и связи между проектами</summary><div id="notes"></div></details>
@@ -115,6 +119,14 @@ const strings={
  "Индексация и контекст": "Indexing and context",
  "Исключить каталоги и файлы по имени через запятую": "Exclude files and directories by name, separated by commas",
  "Максимальный размер файла, КиБ (16–4096)": "Maximum file size, KiB (16–4096)",
+ "Производительность":"Performance",
+ "Режим ответа":"Response mode",
+ "Профиль":"Profile",
+ "Экономный":"Economy",
+ "Сбалансированный":"Balanced",
+ "Максимальное качество":"Maximum quality",
+ "Кеш, МиБ (0–512, 0 отключает кеш)":"Cache, MiB (0–512, 0 disables caching)",
+ "Цена за миллион входных токенов, USD":"USD per million input tokens",
  "Бюджет ответа MCP в токенах": "MCP response budget in tokens",
  "Сохранить настройки": "Save settings",
  "Диапазон от 64 до 32 000 токенов. Агент может задать бюджет для отдельного запроса. Для диагностики выполни atlas doctor.": "Range from 64 to 32,000 tokens. Agents can set a budget per request. Run atlas doctor for diagnostics.",
@@ -248,7 +260,7 @@ async function load(id){
  if(tick!==seq)return
  if(d.error)throw Error(d.error)
  $('projects').replaceChildren(...d.projects.map(p=>new Option(basename(p),p,false,p===d.root)))
- $('stats').textContent='●  '+(en?'LOCAL':'ЛОКАЛЬНО')+'  ·  0.4.1'
+ $('stats').textContent='●  '+(en?'LOCAL':'ЛОКАЛЬНО')+'  ·  0.5.0'
  $('modelProgress').textContent=tr('Векторы проекта · ')+d.embedded+tr(' из ')+d.files
  renderCards(d.root,d)
  if($('memroot').textContent!==d.root||$('memo').value===original||$('memo').value===d.memory){$('memroot').textContent=d.root;original=d.memory;$('memo').value=original}
@@ -389,7 +401,7 @@ async function refresh(force=false){
  const s=await (await fetch('/status')).json();state=s
  $('proposal').hidden=!s.pending;$('proposed').textContent=s.pending||''
  $('stats').textContent='●  '+(en?'LOCAL':'ЛОКАЛЬНО')+'  ·  '+s.version
- if(force){$('maxKiB').value=s.settings.max_kib||4096;$('exclude').value=s.settings.exclude||'';$('budget').value=s.settings.budget||3000}
+ if(force){$('profile').value=s.settings.profile||'balanced';$('cacheMiB').value=s.settings.cache_mib??32;$('rate').value=s.settings.rate??0;profileNote();$('maxKiB').value=s.settings.max_kib||4096;$('exclude').value=s.settings.exclude||'';$('budget').value=s.settings.budget||2500}
  renderModels(s,force)
  renderSummary(s)
  $('command').textContent=JSON.stringify({command:s.command,args:['mcp']},null,2)
@@ -413,14 +425,43 @@ async function refresh(force=false){
  $('hookStatus').textContent=s.skills.hook?(en?'Desktop request hook installed':'Обработчик запросов Desktop установлен'):(en?'Desktop request hook not installed locally':'Локальный обработчик запросов Desktop не установлен')
  $('resources').textContent='RAM '+Math.round(s.rss/1048576)+tr(' МиБ   ·   CPU ')+Number(s.cpu||0).toFixed(1)+tr('%   ·   Индекс ')+(s.disk/1048576).toFixed(1)+tr(' МиБ')
  renderSavings(s)
- $('counts').replaceChildren(...Object.entries(s.metrics).map(([name,v])=>{const r=el('tr','');for(const t of [name,v.calls,v.errors,v.tokens,v.trimmed,(v.ms/v.calls).toFixed(1)])r.append(el('td',t));return r}))
+ renderPerformance(s)
+ $('counts').replaceChildren(...Object.entries(s.metrics).map(([name,v])=>{const r=el('tr','');for(const t of [name,v.calls,v.errors,v.tokens,v.trimmed,(v.ms/v.calls).toFixed(1),s.performance?.p95?.[name]?.toFixed(1)??'—'])r.append(el('td',t));return r}))
  if(!s.ready.length) {$('projects').disabled=true; $('scope').textContent='';$('overview').replaceChildren();if(tab==='graph')show('repos')}else $('projects').disabled=false
 }
 $('add').onsubmit=e=>{e.preventDefault();change('add',{root:$('path').value.trim()})}
 $('accept').onclick=()=>change('add',{root:state.pending})
 $('reject').onclick=()=>change('reject')
 $('save').onclick=()=>change('memory',{root:$('projects').value,text:$('memo').value,previous:original})
-$('prefs').onclick=()=>{if($('budget').reportValidity()&&$('maxKiB').reportValidity())change('settings',{max_kib:+$('maxKiB').value,exclude:$('exclude').value,budget:+$('budget').value,model:state.model})}
+function profileNote(){
+ const [budget,alt,depth]={economy:[1000,2,1],balanced:[2500,5,2],quality:[6000,10,4]}[$('profile').value]
+ $('profileNote').textContent=en?`Default cap ${budget} tokens · up to ${alt} alternatives · depth ${depth}. Explicit MCP budgets override this cap.`:`Лимит профиля ${budget} токенов · до ${alt} альтернатив · глубина ${depth}. Явный бюджет MCP имеет приоритет.`
+ return budget
+}
+$('profile').onchange=()=>{$('budget').value=profileNote()}
+function renderPerformance(s){
+ const p=s.performance
+ if(!p)return
+ const box=$('perf');box.replaceChildren()
+ function card(label,value){
+ const item=el('section','');item.style.cssText='padding:12px;border:1px solid #8794ab55;border-radius:10px'
+ item.append(el('small',label),el('div',value));box.append(item)
+ }
+ const mib=n=>(n/1048576).toFixed(2)+' MiB'
+ const labels=en?['Token cache','Query vectors','Search results']:['Кеш токенов','Векторы запросов','Результаты поиска']
+ ;['tokens','vectors','ranking'].forEach((key,i)=>{
+ const v=p.cache[key],n=v.hits+v.misses
+ card(labels[i],(n?(100*v.hits/n).toFixed(1)+'%':'—')+' · '+mib(v.bytes))
+ })
+ card(en?'Indexed functions':'Функций с векторами',String(p.functions))
+ card(en?'Vector memory':'Память векторов',mib(p.vector_bytes))
+ card(en?'Pending embeddings':'В очереди',String(p.pending))
+ card(en?'Query inference':'Модели поиска',p.model_calls+' × · '+p.model_ms+' ms')
+ card(en?'Background inference':'Фоновый расчёт',p.index_calls+' × · '+p.index_ms+' ms')
+ const saved=savingTotals(s.metrics).saved
+ $('estimate').textContent=(en?'Cache hit rates and p95 (last 256 calls per tool) are session metrics. ':'Попадания в кеш и p95 (последние 256 вызовов инструмента) относятся к текущему запуску. ')+(s.settings.rate?(en?'Estimated input savings at current price ':'Оценка экономии входных токенов по текущей цене ')+ '$'+(saved*s.settings.rate/1e6).toFixed(4):(en?'Set an input price in Settings for a cost estimate.':'Для оценки экономии в долларах укажи цену в настройках.'))
+}
+$('prefs').onclick=()=>{if($('cacheMiB').reportValidity()&&$('rate').reportValidity()&&$('budget').reportValidity()&&$('maxKiB').reportValidity())change('settings',{profile:$('profile').value,cache_mib:+$('cacheMiB').value,rate:+$('rate').value,max_kib:+$('maxKiB').value,exclude:$('exclude').value,budget:+$('budget').value,model:state.model})}
 $('modelSave').onclick=async()=>{
  const model=chosen().id;switching=true;updateButton()
  try{await change('settings',{exclude:state.settings.exclude||'',budget:state.settings.budget||3000,model})}

@@ -1,4 +1,4 @@
-# Atlas 0.4.1 · Local code graph for DeepSeek Harness
+# Atlas 0.5.0 · Local code graph for DeepSeek Harness
 
 [Русский](README.md) · **English**
 
@@ -31,14 +31,14 @@ Check **Statistics** for activity. In the graph, search by meaning or symbol nam
 If you already have the native archive, run these commands from its directory.
 
 ```sh
-tar -xzf atlas-0.4.1-darwin-arm64.tar.gz
+tar -xzf atlas-0.5.0-darwin-arm64.tar.gz
 ./atlas install
 ```
 
 For the darwin-arm64 npm archive, use Node.js 22.19+ and npm.
 
 ```sh
-npx --yes --package=./dsh-atlas-local-0.4.1.tgz atlas install
+npx --yes --package=./dsh-atlas-local-0.5.0.tgz atlas install
 ```
 
 Both commands install the standalone service. Choose one installation method. Models download separately.
@@ -74,7 +74,7 @@ On Unix, use `~/.local/bin/atlas` if the command is missing from PATH. On Window
 
 Use `install --no-dsh` to skip Harness setup. Codex and Claude Code require their CLI on the service PATH.
 
-To upgrade from 0.4.0, run `./atlas update` from the new native archive and restart Harness. For source builds, run `./target/release/atlas-local update` after rebuilding. Bundle users should update through Harness. Version 0.4.1 sends requests directly to Rust over a local socket and computes E5 and Jina query embeddings in parallel.
+To upgrade from 0.4.x, run `./atlas update` from the new native archive and restart Harness. For source builds, run `./target/release/atlas-local update` after rebuilding. Bundle users should update through Harness. Version 0.5.0 sends requests directly to Rust over a local socket and computes E5 and Jina query embeddings in parallel.
 
 ## Embedding models
 
@@ -105,7 +105,30 @@ Back up `projects.txt`, `settings.json` and `data/` under `~/.local/share/atlas`
 
 Tree-sitter parses JS/JSX, TS/TSX, Python, Rust, Go, Java, C, C++, C#, PHP and Ruby. Atlas reads RPC names from .proto files, respects ignore rules and skips hidden, internal and selected dependency directories. It resolves calls by name, preferring the current file. Verify inferred HTTP, event and RPC links against source. The graph displays up to 150 neighbors and five levels. `review_changes` covers tracked changes relative to HEAD.
 
-### Local change analysis
+## Context profiles in 0.5.0
+
+Choose a profile in [Settings](http://127.0.0.1:17843/#settings). Existing settings are preserved. Defaults are Balanced and a 32 MiB cache.
+
+| Profile | MCP `format` | Token cap | Alternatives | Depth |
+|---|---|---:|---:|---:|
+| Economy | `compact` | 1000 | 2 | 1 |
+| Balanced | `balanced` | 2500 | 5 | 2 |
+| Maximum quality | `full` | 6000 | 10 | 4 |
+
+The smaller of the saved budget and profile cap applies. Override `format`, `depth` or `token_budget` (64–32,000) per MCP call. Alternatives and depth apply to `get_task_context`. For verbose output with source, request `"format":"full"` and set a suitable budget. Explicit `references_only` still takes precedence.
+
+Economy and Balanced apply local English and Russian rules to `get_task_context`. Location queries target 100 tokens of references, caller queries 250 tokens of reverse links, explanations 800, fixes 1500 and refactors 3000, subject to the profile cap. Ambiguous phrases may be misclassified. Compact `search_code` and `semantic_search` group matches by file with `hits` rows of `[rank,id,line,name]`. Select `full` for clients requiring complete node fields.
+
+### Performance and measurement
+
+- The in-memory LRU stores query vectors, rankings and token counts. The 0–512 MiB limit estimates entry sizes. Zero disables caching. Index changes invalidate rankings. Atlas reads source afresh and starts with empty caches.
+- A background thread computes embeddings alongside interactive queries. Its extra model uses additional RAM during indexing and unloads after 30 seconds idle. Parsing and snapshot writes remain on the main thread.
+- [Analytics](http://127.0.0.1:17843/#analytics) shows cache hits, vector storage, queue length and inference time. Session p95 covers the latest 256 calls per tool. Tool counters flush about every 250 ms. Shutdown may discard the last metrics.
+- Set USD per million input tokens for a cost estimate based on prepared versus delivered tokens. Zero hides the estimate. It excludes data skipped during preparation, provider caching and follow-up calls.
+
+On macOS or Linux, build the release binary, install models and run `python3 benchmarks/context.py target/release/atlas-local . --model hybrid`. The benchmark starts an isolated service, copies `src` and exercises 50 queries containing function names. Replace the dot with the same source tree for both versions. Compare `--mode economy|balanced|quality` and `--cache 0`. Results cover response tokens, top-five name recall and socket latency. They do not measure end-to-end agent quality.
+
+## Local change analysis
 
 Call `review_changes` with the absolute Git directory root in `root`. To focus on one file, set `q` to a path substring such as `src/query.rs` and `token_budget` to 2000. Atlas compares the working tree with HEAD, including staged changes. New files appear after `git add`. Renames appear as removal and addition.
 
@@ -126,7 +149,7 @@ Run from the atlas directory. Packaging requires Node.js.
 cargo build --release --locked
 cargo test --release --locked --bin atlas-local
 node scripts/pack.mjs
-node scripts/plugin-smoke.mjs dist/dsh-atlas-local-0.4.1.tgz
+node scripts/plugin-smoke.mjs dist/dsh-atlas-local-0.5.0.tgz
 ```
 
 For the Unix persistence test, run `target/release/atlas-local assets` before `cargo test --release --locked`. The [packaging workflow](../.github/workflows/atlas.yml) targets macOS and Linux on arm64/x64 and Windows on x64. Only macOS arm64 has been verified locally. See [catalog.rs](src/catalog.rs), [setup.rs](src/setup.rs) and [assets.sha256](assets.sha256) for asset versions and checksums.

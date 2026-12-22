@@ -64,7 +64,25 @@ pub fn status(app: &App, sys: &mut System) -> Value {
         .iter()
         .map(|(root, g)| (root, g.summary()))
         .collect();
-    json!({"summaries":summaries,"version":env!("CARGO_PKG_VERSION"),"roots":roots(),"pending":read("pending.json")["root"],"settings":settings(),"catalog":crate::catalog::list(),"model":app.model.name,"metrics":app.metrics,"rss":proc.map(|p|p.memory()),"cpu":proc.map(|p|p.cpu_usage()),"disk":disk,"skills":crate::skills::status(),"agents":crate::setup::agents(),"command":std::env::current_exe().ok(),"ready":app.graphs.keys().collect::<Vec<_>>()})
+    let mut perf = crate::performance::status();
+    let mut bytes = 0usize;
+    let mut functions = 0usize;
+    let mut pending = 0usize;
+    for g in app.graphs.values() {
+        pending +=
+            g.pending_files.len() + g.pending_functions.values().map(Vec::len).sum::<usize>();
+        for f in g.files.values() {
+            bytes += 4 * f.vector.len();
+            for s in &f.symbols {
+                bytes += 4 * s.embedding.len();
+                functions += usize::from(!s.embedding.is_empty());
+            }
+        }
+    }
+    perf["vector_bytes"] = json!(bytes);
+    perf["functions"] = json!(functions);
+    perf["pending"] = json!(pending);
+    json!({"performance":perf,"summaries":summaries,"version":env!("CARGO_PKG_VERSION"),"roots":roots(),"pending":read("pending.json")["root"],"settings":settings(),"catalog":crate::catalog::list(),"model":app.model.name,"metrics":app.metrics,"rss":proc.map(|p|p.memory()),"cpu":proc.map(|p|p.cpu_usage()),"disk":disk,"skills":crate::skills::status(),"agents":crate::setup::agents(),"command":std::env::current_exe().ok(),"ready":app.graphs.keys().collect::<Vec<_>>()})
 }
 pub fn manage(
     app: &mut App,
@@ -130,6 +148,24 @@ pub fn manage(
             atomic(&p, text.as_bytes()).map_err(|e| e.to_string())?
         }
         "settings" => {
+            let previous = settings();
+            let profile = a["profile"]
+                .as_str()
+                .or(previous["profile"].as_str())
+                .unwrap_or("balanced");
+            if !matches!(profile, "economy" | "balanced" | "quality") {
+                return Err("Unknown profile".into());
+            }
+            let cache = a["cache_mib"]
+                .as_u64()
+                .or(previous["cache_mib"].as_u64())
+                .unwrap_or(32)
+                .min(512);
+            let rate = a["rate"]
+                .as_f64()
+                .or(previous["rate"].as_f64())
+                .unwrap_or(0.)
+                .clamp(0., 1000000.);
             let exclude = a["exclude"].as_str().unwrap_or("").trim();
             let budget = a["budget"].as_u64().unwrap_or(3000).clamp(64, 32000);
             let model = a["model"].as_str().unwrap_or("e5");
@@ -147,8 +183,9 @@ pub fn manage(
             let rescan = settings()["exclude"] != exclude || settings()["max_kib"] != max_kib;
             write(
                 "./settings.json",
-                &json!({"max_kib":max_kib,"exclude":exclude,"budget":budget,"model":model}),
+                &json!({"profile":profile,"cache_mib":cache,"rate":rate,"max_kib":max_kib,"exclude":exclude,"budget":budget,"model":model}),
             )?;
+            crate::performance::configure(cache);
             if let Some(m) = next {
                 app.model = m;
             }
@@ -167,6 +204,7 @@ pub fn manage(
         "skill" => crate::skills::set(a["skill"].as_str().unwrap_or(""), a["enable"] == true)?,
         "agent" => crate::setup::agent(a["agent"].as_str().unwrap_or(""), a["enable"] == true)?,
         "reset" => {
+            crate::performance::reset();
             app.metrics = json!({});
             write("./metrics.json", &app.metrics)?
         }

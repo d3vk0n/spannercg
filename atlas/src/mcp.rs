@@ -50,7 +50,7 @@ const TOOLS: [(&str, &str); 14] = [
 fn tools() -> Vec<Value> {
     TOOLS.iter().map(|(name,desc)|{
  let required=match *name{"projects"=>vec![],"count_tokens"=>vec!["text"],"remember_decision"=>vec!["root","text"],_=>vec!["root"]};
- json!({"name":name,"description":desc,"annotations":{"readOnlyHint":!matches!(*name,"remember_decision"|"request_project")},"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"id":{"type":"integer"},"q":{"type":"string"},"depth":{"type":"integer"},"text":{"type":"string"},"references_only":{"type":"boolean","description":"Return only file, symbol, line and ID for get_task_context."},"token_budget":{"type":"integer","minimum":64,"maximum":32000}},"required":required}})
+ json!({"name":name,"description":desc,"annotations":{"readOnlyHint":!matches!(*name,"remember_decision"|"request_project")},"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"id":{"type":"integer"},"q":{"type":"string"},"depth":{"type":"integer"},"text":{"type":"string"},"references_only":{"type":"boolean","description":"Return only file, symbol, line and ID for get_task_context."},"format":{"type":"string","enum":["compact","balanced","full"],"description":"Compact search groups hits by file as [rank,id,line,name]. Full preserves verbose output."},"token_budget":{"type":"integer","minimum":64,"maximum":32000}},"required":required}})
 }).collect()
 }
 pub fn call(app: &mut App, m: Value) -> Value {
@@ -66,25 +66,35 @@ pub fn call(app: &mut App, m: Value) -> Value {
             let start = std::time::Instant::now();
             let a = &p["arguments"];
             let name = p["name"].as_str().unwrap_or("");
+            let plan = crate::economy::Plan::new(name, a, &crate::control::settings());
             let r = if TOOLS.iter().any(|t| t.0 == name) {
-                app.query(a, name)
+                app.query(&plan.args, name)
             } else {
                 Err("Unknown tool".into())
             };
-            let budget = a["token_budget"]
-                .as_u64()
-                .or_else(|| crate::control::settings()["budget"].as_u64())
-                .unwrap_or(3000)
-                .clamp(64, 32000) as usize;
             let error = r.is_err();
-            let full = r
-                .as_ref()
-                .map(|v| crate::model::count(&app.tok, &v.to_string()))
-                .unwrap_or(0);
-            let text = r
-                .map(|v| bounded(&app.tok, v, budget))
-                .unwrap_or_else(|e| e);
-            let returned = crate::model::count(&app.tok, &text);
+            let (text, full, returned) = match r {
+                Ok(v) => {
+                    let original = v.to_string();
+                    let full = crate::model::count(&app.tok, &original);
+                    if !plan.transforms(name) && full <= plan.budget {
+                        (original, full, full)
+                    } else {
+                        let rendered = plan.render(name, v);
+                        let text = bounded(&app.tok, rendered, plan.budget);
+                        let returned = if text == original {
+                            full
+                        } else {
+                            crate::model::count(&app.tok, &text)
+                        };
+                        (text, full, returned)
+                    }
+                }
+                Err(e) => {
+                    let n = crate::model::count(&app.tok, &e);
+                    (e, n, n)
+                }
+            };
             if TOOLS.iter().any(|t| t.0 == name) {
                 let root = a["root"].as_str().filter(|r| {
                     !matches!(name, "projects" | "count_tokens") && app.graphs.contains_key(*r)
@@ -145,6 +155,7 @@ pub fn record(
     full: usize,
     returned: usize,
 ) {
+    crate::performance::sample(name, start.elapsed().as_micros() as u64);
     accumulate(
         &mut app.metrics[name],
         root,

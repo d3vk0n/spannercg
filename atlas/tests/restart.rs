@@ -86,6 +86,22 @@ fn persistence() {
     )
     .unwrap();
     let service = start(h);
+    let compact: Value = serde_json::from_str(&call(
+        h,
+        "search_code",
+        json!({"q":"orders","format":"compact"}),
+    ))
+    .unwrap();
+    assert_eq!(compact[0]["hits"][0][3], "orders");
+    let full: Value = serde_json::from_str(&call(
+        h,
+        "get_task_context",
+        json!({"q":"where is orders","format":"full","token_budget":4000}),
+    ))
+    .unwrap();
+    assert!(full["source"].as_str().unwrap().contains("orders"));
+    let short = call(h, "get_task_context", json!({"q":"where is orders"}));
+    assert!(!short.contains("source") && short.contains("orders"));
     let links = call(h, "api_links", json!({}));
     assert!(
         links.contains("orders.created")
@@ -146,9 +162,11 @@ fn persistence() {
     let result: Value =
         serde_json::from_str(&call(h, "count_tokens", json!({"text":text}))).unwrap();
     assert!(result["tokens"].as_u64().unwrap() <= 80);
+    assert!(call(h, "search_code", json!({"q":"offline_edit"})).contains("offline_edit"));
     fs::write(a.join("other.rs"), "fn live_edit() {}").unwrap();
     sleep(Duration::from_secs(2));
     assert!(call(h, "search_code", json!({"q":"live_edit"})).contains("live_edit"));
+    assert!(!call(h, "search_code", json!({"q":"offline_edit"})).contains("offline_edit"));
     fs::remove_file(a.join("other.rs")).unwrap();
     sleep(Duration::from_secs(2));
     assert_eq!(call(h, "search_code", json!({"q":"live_edit"})), "[]");

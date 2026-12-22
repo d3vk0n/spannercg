@@ -40,80 +40,6 @@ fn source(root: &str, n: &Value) -> String {
         .collect()
 }
 impl App {
-    pub fn next_embedding(&mut self) -> bool {
-        for (root, g) in &mut self.graphs {
-            if let Some(path) = g.pending_files.first() {
-                let f = g.files.get_mut(path).unwrap();
-                let passage = |code: bool| {
-                    format!(
-                        "passage: {} {}",
-                        path,
-                        f.symbols
-                            .iter()
-                            .skip(1)
-                            .take(32)
-                            .map(|s| if code && !s.signature.is_empty() {
-                                s.signature.as_str()
-                            } else {
-                                s.name.as_str()
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    )
-                };
-                match self.model.encode(&passage(false), &passage(true)) {
-                    Ok(v) => {
-                        f.vector = v;
-                        f.encoder = self.model.name.clone();
-                        if let Err(e) = save(root, path, f) {
-                            eprintln!("save vector {e}")
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!("embed {e}");
-                        return false;
-                    }
-                }
-                g.pending_files.pop_first();
-                return true;
-            }
-        }
-        // Prioritize file coverage across all projects before refining functions.
-        for (root, g) in &mut self.graphs {
-            if let Some(mut job) = g.pending_functions.first_entry() {
-                let path = job.key().clone();
-                let f = g.files.get_mut(&path).unwrap();
-                let sym = &mut f.symbols[*job.get().last().unwrap()];
-                let mut calls: Vec<_> = sym.calls.iter().map(String::as_str).collect();
-                calls.sort_unstable();
-                let names = crate::search::words(&sym.name).join(" ");
-                let info = format!(
-                    "{} {} {path}",
-                    calls.into_iter().take(12).collect::<Vec<_>>().join(" "),
-                    sym.context
-                );
-                match self.model.encode(
-                    &format!("passage: {names} {info}"),
-                    &format!("passage: {} {info}", sym.signature),
-                ) {
-                    Ok(v) => sym.embedding = v,
-                    Err(e) => {
-                        eprintln!("embed function {e}");
-                        return false;
-                    }
-                }
-                job.get_mut().pop();
-                if job.get().is_empty() {
-                    job.remove();
-                    if let Err(e) = save(root, &path, f) {
-                        eprintln!("save functions {e}")
-                    }
-                }
-                return true;
-            }
-        }
-        false
-    }
     pub fn query(&mut self, a: &Value, tool: &str) -> Result<Value, String> {
         let roots: Vec<_> = self.graphs.keys().collect();
         if tool == "request_project" {
@@ -142,6 +68,7 @@ impl App {
         if tool == "review_changes" {
             return review::changes(root, g, a["q"].as_str().unwrap_or(""));
         }
+        let alternatives_limit = a["_alternatives"].as_u64().unwrap_or(5).clamp(1, 10) as usize;
         let refs_only = tool == "get_task_context" && a["references_only"] == true;
         let notes = if refs_only {
             String::new()
@@ -187,99 +114,100 @@ impl App {
             return Ok(json!(cross));
         }
         let raw = a["q"].as_str().unwrap_or("").trim();
-        let (relevance, direct) = g.relevance(raw);
-        let q = raw.to_lowercase();
-        let terms: Vec<_> = q.split_whitespace().take(20).collect();
         let semantic =
             tool == "semantic_search" || tool == "get_task_context" || a["semantic"] == true;
-        let mut scores = HashMap::new();
-        if semantic && !q.is_empty() {
-            let query = format!("query: {q}");
-            let v = self
-                .model
-                .encode(&query, &query)
-                .map_err(|e| e.to_string())?;
-            let mut candidates = vec![];
-            for (p, f) in &g.files {
-                if f.encoder != self.model.name || f.vector.len() != v.len() {
-                    continue;
+        let rank = crate::performance::rank(root, raw, semantic, || {
+            let (relevance, direct) = g.relevance(raw);
+            let q = raw.to_lowercase();
+            let terms: Vec<_> = q.split_whitespace().take(20).collect();
+            let mut scores = HashMap::new();
+            if semantic && !q.is_empty() {
+                let query = format!("query: {q}");
+                let v = crate::performance::vector(&mut self.model, &query)?;
+                let mut candidates = vec![];
+                for (p, f) in &g.files {
+                    if f.encoder != self.model.name || f.vector.len() != v.len() {
+                        continue;
+                    }
+                    let dot =
+                        |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+                    let mut score = |id: Id, vec: &[f32]| {
+                        if self.model.name == crate::catalog::HYBRID {
+                            let mid = v.len() / 2;
+                            candidates.push((
+                                id,
+                                [dot(&v[..mid], &vec[..mid]), dot(&v[mid..], &vec[mid..])],
+                            ));
+                        } else {
+                            scores.insert(id, dot(&v, vec));
+                        }
+                    };
+                    score(g.ids[p][0], &f.vector);
+                    for (&id, s) in g.ids[p].iter().zip(&f.symbols) {
+                        if s.embedding.len() == v.len() {
+                            score(id, &s.embedding);
+                        }
+                    }
                 }
-                let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
-                let mut score = |id: Id, vec: &[f32]| {
-                    if self.model.name == crate::catalog::HYBRID {
-                        let mid = v.len() / 2;
-                        candidates.push((
-                            id,
-                            [dot(&v[..mid], &vec[..mid]), dot(&v[mid..], &vec[mid..])],
-                        ));
-                    } else {
-                        scores.insert(id, dot(&v, vec));
-                    }
-                };
-                score(g.ids[p][0], &f.vector);
-                for (&id, s) in g.ids[p].iter().zip(&f.symbols) {
-                    if s.embedding.len() == v.len() {
-                        score(id, &s.embedding);
-                    }
+                if !candidates.is_empty() {
+                    scores = fuse(
+                        candidates,
+                        q.chars().any(|c| ('а'..='я').contains(&c) || c == 'ё'),
+                    );
                 }
             }
-            if !candidates.is_empty() {
-                scores = fuse(
-                    candidates,
-                    q.chars().any(|c| ('а'..='я').contains(&c) || c == 'ё'),
-                );
-            }
-        }
-        let mut rank = vec![];
+            let mut rank = vec![];
 
-        for (path, entry) in &g.files {
-            let file = path.to_lowercase();
-            let file_score = scores.get(&g.ids[path][0]).copied().unwrap_or_default();
-            let file_terms: Vec<_> = terms.iter().map(|t| file.contains(t)).collect();
-            for (&id, symbol) in g.ids[path].iter().zip(&entry.symbols) {
-                let similarity = scores.get(&id).copied().unwrap_or(file_score * 0.85);
-                let semantic_score = (similarity * 1000.) as i32;
-                let name = &symbol.name;
-                let key = name.to_lowercase();
-                let mut score = if q.is_empty() {
-                    1
-                } else if key == q {
-                    5000
-                } else if key.starts_with(&q) {
-                    2000
-                } else {
-                    terms
-                        .iter()
-                        .zip(&file_terms)
-                        .map(|(t, in_file)| {
-                            if key.contains(t) {
-                                250
-                            } else if *in_file {
-                                80
-                            } else {
-                                0
-                            }
-                        })
-                        .sum::<i32>()
-                };
-                let lexical = relevance.get(&id).copied().unwrap_or_default();
-                if semantic || score > 0 || direct.contains(&id) {
-                    score += semantic_score + (900. * lexical / (lexical + 3.)) as i32;
-                }
-                if semantic && symbol.kind == "file" {
-                    score += 15;
-                }
-                if score > 0 {
-                    rank.push((score, g.callers.get(name).map_or(0, |s| s.len()), id))
+            for (path, entry) in &g.files {
+                let file = path.to_lowercase();
+                let file_score = scores.get(&g.ids[path][0]).copied().unwrap_or_default();
+                let file_terms: Vec<_> = terms.iter().map(|t| file.contains(t)).collect();
+                for (&id, symbol) in g.ids[path].iter().zip(&entry.symbols) {
+                    let similarity = scores.get(&id).copied().unwrap_or(file_score * 0.85);
+                    let semantic_score = (similarity * 1000.) as i32;
+                    let name = &symbol.name;
+                    let key = name.to_lowercase();
+                    let mut score = if q.is_empty() {
+                        1
+                    } else if key == q {
+                        5000
+                    } else if key.starts_with(&q) {
+                        2000
+                    } else {
+                        terms
+                            .iter()
+                            .zip(&file_terms)
+                            .map(|(t, in_file)| {
+                                if key.contains(t) {
+                                    250
+                                } else if *in_file {
+                                    80
+                                } else {
+                                    0
+                                }
+                            })
+                            .sum::<i32>()
+                    };
+                    let lexical = relevance.get(&id).copied().unwrap_or_default();
+                    if semantic || score > 0 || direct.contains(&id) {
+                        score += semantic_score + (900. * lexical / (lexical + 3.)) as i32;
+                    }
+                    if semantic && symbol.kind == "file" {
+                        score += 15;
+                    }
+                    if score > 0 {
+                        rank.push((score, g.callers.get(name).map_or(0, |s| s.len()), id))
+                    }
                 }
             }
-        }
-        // Only the best 30 hits are visible or used for alternative files.
-        if rank.len() > 30 {
-            rank.select_nth_unstable_by(30, |a, b| b.cmp(a));
-            rank.truncate(30);
-        }
-        rank.sort_unstable_by(|a, b| b.cmp(a));
+            // Only the best 30 hits are visible or used for alternative files.
+            if rank.len() > 30 {
+                rank.select_nth_unstable_by(30, |a, b| b.cmp(a));
+                rank.truncate(30);
+            }
+            rank.sort_unstable_by(|a, b| b.cmp(a));
+            Ok(rank)
+        })?;
         let hits: Vec<_> = rank.iter().take(30).map(|x| &g.nodes[&x.2]).collect();
         if matches!(tool, "search_code" | "semantic_search") {
             return Ok(json!(hits));
@@ -294,7 +222,7 @@ impl App {
             let alternatives: Vec<_> = hits
                 .into_iter()
                 .filter(|x| files.insert(x["file"].as_str().unwrap()))
-                .take(4)
+                .take(alternatives_limit.min(4))
                 .map(reference)
                 .collect();
             return Ok(json!({"primary":reference(n),"alternatives":alternatives}));
@@ -348,7 +276,7 @@ impl App {
             for x in hits.iter().filter(|x| **x != n) {
                 if files.insert(x["file"].as_str().unwrap()) {
                     alternatives.push(x);
-                    if alternatives.len() == 5 {
+                    if alternatives.len() == alternatives_limit {
                         break;
                     }
                 }
