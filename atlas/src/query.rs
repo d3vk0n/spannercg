@@ -43,7 +43,8 @@ fn source(root: &str, n: &Value) -> String {
 impl App {
     pub fn next_embedding(&mut self) -> bool {
         for (root, g) in &mut self.graphs {
-            if let Some((path, f)) = g.files.iter_mut().find(|(_, f)| f.vector.is_empty()) {
+            if let Some(path) = g.pending_files.first() {
+                let f = g.files.get_mut(path).unwrap();
                 let passage = |code: bool| {
                     format!(
                         "passage: {} {}",
@@ -72,6 +73,41 @@ impl App {
                     Err(e) => {
                         eprintln!("embed {e}");
                         return false;
+                    }
+                }
+                g.pending_files.pop_first();
+                return true;
+            }
+        }
+        // Prioritize file coverage across all projects before refining functions.
+        for (root, g) in &mut self.graphs {
+            if let Some(mut job) = g.pending_functions.first_entry() {
+                let path = job.key().clone();
+                let f = g.files.get_mut(&path).unwrap();
+                let sym = &mut f.symbols[*job.get().last().unwrap()];
+                let mut calls: Vec<_> = sym.calls.iter().map(String::as_str).collect();
+                calls.sort_unstable();
+                let names = crate::search::words(&sym.name).join(" ");
+                let info = format!(
+                    "{} {} {path}",
+                    calls.into_iter().take(12).collect::<Vec<_>>().join(" "),
+                    sym.context
+                );
+                match self.model.encode(
+                    &format!("passage: {names} {info}"),
+                    &format!("passage: {} {info}", sym.signature),
+                ) {
+                    Ok(v) => sym.embedding = v,
+                    Err(e) => {
+                        eprintln!("embed function {e}");
+                        return false;
+                    }
+                }
+                job.get_mut().pop();
+                if job.get().is_empty() {
+                    job.remove();
+                    if let Err(e) = save(root, &path, f) {
+                        eprintln!("save functions {e}")
                     }
                 }
                 return true;
@@ -175,7 +211,9 @@ impl App {
             }
             return Ok(json!(review));
         }
-        let q = a["q"].as_str().unwrap_or("").to_lowercase();
+        let raw = a["q"].as_str().unwrap_or("").trim();
+        let (relevance, direct) = g.relevance(raw);
+        let q = raw.to_lowercase();
         let terms: Vec<_> = q.split_whitespace().take(20).collect();
         let semantic =
             tool == "semantic_search" || tool == "get_task_context" || a["semantic"] == true;
@@ -192,17 +230,22 @@ impl App {
                     continue;
                 }
                 let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
-                if self.model.name == crate::catalog::HYBRID {
-                    let mid = v.len() / 2;
-                    candidates.push((
-                        p.as_str(),
-                        [
-                            dot(&v[..mid], &f.vector[..mid]),
-                            dot(&v[mid..], &f.vector[mid..]),
-                        ],
-                    ));
-                } else {
-                    scores.insert(p.as_str(), dot(&v, &f.vector));
+                let mut score = |id: Id, vec: &[f32]| {
+                    if self.model.name == crate::catalog::HYBRID {
+                        let mid = v.len() / 2;
+                        candidates.push((
+                            id,
+                            [dot(&v[..mid], &vec[..mid]), dot(&v[mid..], &vec[mid..])],
+                        ));
+                    } else {
+                        scores.insert(id, dot(&v, vec));
+                    }
+                };
+                score(g.ids[p][0], &f.vector);
+                for (&id, s) in g.ids[p].iter().zip(&f.symbols) {
+                    if s.embedding.len() == v.len() {
+                        score(id, &s.embedding);
+                    }
                 }
             }
             if !candidates.is_empty() {
@@ -213,15 +256,14 @@ impl App {
             }
         }
         let mut rank = vec![];
-        let files_only = tool == "semantic_search" || a["semantic"] == true;
+
         for (path, entry) in &g.files {
             let file = path.to_lowercase();
-            let semantic_score = scores.get(path.as_str()).map_or(0, |v| (v * 1000.) as i32);
+            let file_score = scores.get(&g.ids[path][0]).copied().unwrap_or_default();
             let file_terms: Vec<_> = terms.iter().map(|t| file.contains(t)).collect();
             for (&id, symbol) in g.ids[path].iter().zip(&entry.symbols) {
-                if files_only && symbol.kind != "file" {
-                    continue;
-                }
+                let similarity = scores.get(&id).copied().unwrap_or(file_score * 0.85);
+                let semantic_score = (similarity * 1000.) as i32;
                 let name = &symbol.name;
                 let key = name.to_lowercase();
                 let mut score = if q.is_empty() {
@@ -245,7 +287,10 @@ impl App {
                         })
                         .sum::<i32>()
                 };
-                score += semantic_score;
+                let lexical = relevance.get(&id).copied().unwrap_or_default();
+                if semantic || score > 0 || direct.contains(&id) {
+                    score += semantic_score + (900. * lexical / (lexical + 3.)) as i32;
+                }
                 if semantic && symbol.kind == "file" {
                     score += 15;
                 }
@@ -318,8 +363,16 @@ impl App {
         }
         if tool == "find_tests" {
             rel.retain(|l| {
-                let p = l["node"]["file"].as_str().unwrap().to_lowercase();
-                p.contains("test") || p.contains("spec")
+                let node = &l["node"];
+                let path = node["file"].as_str().unwrap().to_lowercase();
+                node["test"] == true
+                    || path.split('/').any(|p| {
+                        matches!(p, "tests" | "test" | "spec" | "__tests__")
+                            || p.starts_with("test_")
+                            || p.contains(".test.")
+                            || p.contains(".spec.")
+                            || p.contains("_test.")
+                    })
             })
         }
         if tool == "get_task_context" {
@@ -352,11 +405,14 @@ impl App {
 }
 
 // Reciprocal rank fusion keeps both encoders on comparable scales.
-fn fuse(mut candidates: Vec<(&str, [f32; 2])>, russian: bool) -> HashMap<&str, f32> {
+fn fuse<K: Copy + Ord + std::hash::Hash>(
+    mut candidates: Vec<(K, [f32; 2])>,
+    russian: bool,
+) -> HashMap<K, f32> {
     let weights = if russian { [0.75, 0.25] } else { [0.45, 0.55] };
     let mut scores = HashMap::new();
     for (i, w) in weights.into_iter().enumerate() {
-        candidates.sort_unstable_by(|a, b| b.1[i].total_cmp(&a.1[i]).then(a.0.cmp(b.0)));
+        candidates.sort_unstable_by(|a, b| b.1[i].total_cmp(&a.1[i]).then(a.0.cmp(&b.0)));
         for (rank, (path, _)) in candidates.iter().enumerate() {
             *scores.entry(*path).or_insert(0.) += w * 61. / (61. + rank as f32);
         }

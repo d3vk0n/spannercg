@@ -25,13 +25,16 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub fn hash(s: &str) -> String {
     blake3::hash(s.as_bytes()).to_hex().to_string()
 }
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Symbol {
     pub name: String,
     pub kind: String,
     pub line: usize,
     pub end: usize,
     pub signature: String,
+    pub test: bool,
+    pub context: String,
+    pub embedding: Vec<f32>,
     pub calls: HashSet<String>,
 }
 #[derive(Serialize, Deserialize, Clone)]
@@ -82,7 +85,89 @@ fn last_ident(mut n: Node, s: &str) -> String {
         .unwrap_or("")
         .into()
 }
-fn visit(n: Node, s: &str, syms: &mut Vec<Symbol>, mut parent: usize, depth: usize) {
+fn metadata(n: Node, s: &str, ext: &str, name: &str) -> (bool, String) {
+    let mut test = match ext {
+        "py" | "pyi" => {
+            n.kind() == "function_definition"
+                && (name.starts_with("test_")
+                    || (name.starts_with("test")
+                        && n.parent().and_then(|p| p.parent()).is_some_and(|p| {
+                            p.kind() == "class_definition"
+                                && p.child_by_field_name("superclasses")
+                                    .is_some_and(|x| text(x, s).contains("TestCase"))
+                        })))
+        }
+        "go" => {
+            n.kind() == "function_declaration"
+                && name
+                    .strip_prefix("Test")
+                    .is_some_and(|r| !r.starts_with(char::is_lowercase))
+                && n.child_by_field_name("parameters")
+                    .is_some_and(|p| text(p, s).contains("testing.T"))
+        }
+        _ => false,
+    };
+    let mut doc = String::new();
+    let mut prev = n.prev_named_sibling();
+    while let Some(a) = prev {
+        let t = text(a, s);
+        if ext == "rs" && a.kind() == "attribute_item" {
+            let attr = t
+                .trim_start_matches("#[")
+                .split(['(', ']'])
+                .next()
+                .unwrap_or("")
+                .trim();
+            test |= attr == "test" || attr.ends_with("::test");
+        } else if a.kind().contains("comment") && doc.len() < 256 {
+            doc = format!("{} {}", t.chars().take(200).collect::<String>(), doc);
+        } else {
+            break;
+        }
+        prev = a.prev_named_sibling();
+    }
+    if ext == "java"
+        && let Some(m) = n.named_child(0).filter(|m| m.kind() == "modifiers")
+    {
+        test = m.named_children(&mut m.walk()).any(|a| {
+            a.kind().contains("annotation")
+                && a.child_by_field_name("name")
+                    .is_some_and(|x| last_ident(x, s) == "Test")
+        });
+    }
+    if let Some(body) = n.child_by_field_name("body") {
+        if ext == "py"
+            && let Some(lit) = body
+                .named_child(0)
+                .and_then(|x| x.named_child(0))
+                .filter(|x| x.kind() == "string")
+        {
+            doc = text(lit, s).chars().take(200).collect();
+        }
+        let mut cursor = body.walk();
+        let mut ids = vec![];
+        for _ in 0..160 {
+            let x = cursor.node();
+            if x.kind().ends_with("identifier") && !ids.contains(&text(x, s)) {
+                ids.push(text(x, s));
+            }
+            if ids.len() == 16 {
+                break;
+            }
+            if cursor.goto_first_child() {
+                continue;
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return (test, format!("{doc} {}", ids.join(" ")));
+                }
+            }
+        }
+        doc.push_str(&format!(" {}", ids.join(" ")));
+    }
+    (test, doc)
+}
+fn visit(ext: &str, n: Node, s: &str, syms: &mut Vec<Symbol>, mut parent: usize, depth: usize) {
     if depth > 350 {
         return;
     }
@@ -128,9 +213,23 @@ fn visit(n: Node, s: &str, syms: &mut Vec<Symbol>, mut parent: usize, depth: usi
                 || n.child_by_field_name("value")
                     .is_some_and(|x| matches!(x.kind(), "arrow_function" | "function_expression")))
         {
+            let (test, doc) = metadata(n, s, ext, &name);
+            let owner = n
+                .parent()
+                .filter(|x| x.kind() == "declaration_list")
+                .and_then(|x| x.parent())
+                .and_then(|x| {
+                    x.child_by_field_name("type")
+                        .or_else(|| x.child_by_field_name("name"))
+                })
+                .map(|x| text(x, s))
+                .unwrap_or(&syms[parent].name);
+            let context = format!("{owner} {doc}");
             parent = syms.len();
             syms.push(Symbol {
                 name,
+                test,
+                context,
                 kind: k.into(),
                 line: n.start_position().row + 1,
                 end: n.end_position().row + 1,
@@ -141,7 +240,7 @@ fn visit(n: Node, s: &str, syms: &mut Vec<Symbol>, mut parent: usize, depth: usi
                     .chars()
                     .take(240)
                     .collect(),
-                calls: HashSet::new(),
+                ..Default::default()
             });
         }
     }
@@ -162,13 +261,39 @@ fn visit(n: Node, s: &str, syms: &mut Vec<Symbol>, mut parent: usize, depth: usi
         .or_else(|| n.child_by_field_name("method"))
     {
         let name = last_ident(f, s);
-        if !name.is_empty() {
+        if matches!(
+            ext,
+            "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts"
+        ) && matches!(name.as_str(), "test" | "it" | "describe")
+            && f.kind() == "identifier"
+            && let Some(args) = n.child_by_field_name("arguments")
+            && let Some(title) = args
+                .named_child(0)
+                .filter(|x| matches!(x.kind(), "string" | "template_string"))
+            && args
+                .named_children(&mut args.walk())
+                .any(|x| matches!(x.kind(), "arrow_function" | "function_expression"))
+        {
+            parent = syms.len();
+            syms.push(Symbol {
+                name: text(title, s)
+                    .trim_matches(['\'', '"', '`'])
+                    .chars()
+                    .take(160)
+                    .collect(),
+                kind: "test_declaration".into(),
+                test: true,
+                line: n.start_position().row + 1,
+                end: n.end_position().row + 1,
+                ..Default::default()
+            });
+        } else if !name.is_empty() {
             syms[parent].calls.insert(name);
         }
     }
     let mut c = n.walk();
     for child in n.named_children(&mut c) {
-        visit(child, s, syms, parent, depth + 1)
+        visit(ext, child, s, syms, parent, depth + 1)
     }
 }
 static ROUTE: LazyLock<Regex> =
@@ -234,6 +359,9 @@ pub fn save(root: &str, path: &str, f: &File) -> std::io::Result<()> {
 pub type Id = u64;
 #[derive(Default)]
 pub struct Graph {
+    pub(crate) pending_files: std::collections::BTreeSet<String>,
+    pub(crate) pending_functions: std::collections::BTreeMap<String, Vec<usize>>,
+    pub(crate) lexicon: crate::search::Lexicon,
     pub files: HashMap<String, File>,
     pub nodes: HashMap<Id, Value>,
     pub names: HashMap<String, HashSet<Id>>,
@@ -265,9 +393,12 @@ impl Graph {
     }
 
     fn remove(&mut self, path: &str) {
+        self.pending_files.remove(path);
+        self.pending_functions.remove(path);
         if let Some(old) = self.files.remove(path) {
             for (id, s) in self.ids.remove(path).unwrap().into_iter().zip(old.symbols) {
                 self.nodes.remove(&id);
+                self.lexicon.remove(id);
                 self.names.get_mut(&s.name).unwrap().remove(&id);
                 for n in s.calls {
                     self.callers.get_mut(&n).unwrap().remove(&id);
@@ -281,7 +412,9 @@ impl Graph {
         for (i, s) in f.symbols.iter().enumerate() {
             let id =
                 u64::from_str_radix(&hash(&format!("{path}:{i}:{}", s.name))[..13], 16).unwrap();
-            self.nodes.insert(id,json!({"name":s.name,"id":id,"kind":s.kind,"file":path,"line":s.line,"end":s.end,"signature":s.signature}));
+            self.lexicon
+                .insert(id, &format!("{path} {} {} {}", s.name, s.name, s.signature));
+            self.nodes.insert(id,json!({"test":s.test,"name":s.name,"id":id,"kind":s.kind,"file":path,"line":s.line,"end":s.end,"signature":s.signature}));
             self.names.entry(s.name.clone()).or_default().insert(id);
             for n in &s.calls {
                 self.callers.entry(n.clone()).or_default().insert(id);
@@ -289,7 +422,26 @@ impl Graph {
             ids.push(id);
         }
         self.ids.insert(path.clone(), ids);
-        self.files.insert(path, f);
+        self.files.insert(path.clone(), f);
+        self.schedule(&path);
+    }
+    pub(crate) fn schedule(&mut self, path: &str) {
+        let f = &self.files[path];
+        if f.vector.is_empty() {
+            self.pending_files.insert(path.to_owned());
+        }
+        let mut jobs: Vec<_> = f
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.callable() && s.embedding.is_empty())
+            .map(|(i, _)| i)
+            .collect();
+        // Cover large declarations first, including those beyond the file summary.
+        jobs.sort_by_key(|&i| f.symbols[i].end.saturating_sub(f.symbols[i].line));
+        if !jobs.is_empty() {
+            self.pending_functions.insert(path.to_owned(), jobs);
+        }
     }
     pub fn sync(&mut self, root: &str) -> Vec<String> {
         self.scan(root, None)
@@ -353,7 +505,7 @@ impl Graph {
                 continue;
             };
             keep.insert(path.clone());
-            let digest = format!("v2:{}", hash(&s));
+            let digest = format!("v3:{}", hash(&s));
             if self.files.get(&path).is_some_and(|f| f.digest == digest) {
                 continue;
             }
@@ -379,12 +531,12 @@ impl Graph {
                     line: 1,
                     end: s.lines().count(),
                     signature: String::new(),
-                    calls: HashSet::new(),
+                    ..Default::default()
                 }];
                 if ext != "proto"
                     && let Some(tree) = parser.parse(&s, None)
                 {
-                    visit(tree.root_node(), &s, &mut symbols, 0, 0);
+                    visit(ext, tree.root_node(), &s, &mut symbols, 0, 0);
                 }
                 let f = File {
                     digest,
@@ -400,7 +552,7 @@ impl Graph {
             };
             let mut f = f;
             if f.encoder != encoder {
-                f.vector.clear()
+                f.reset_vectors()
             }
             self.insert(path.clone(), f);
             changed.push(path)
@@ -507,9 +659,9 @@ fn language_smoke() {
             line: 1,
             end: 3,
             signature: String::new(),
-            calls: HashSet::new(),
+            ..Default::default()
         }];
-        visit(tree.root_node(), src, &mut symbols, 0, 0);
+        visit(ext, tree.root_node(), src, &mut symbols, 0, 0);
         assert!(
             symbols
                 .iter()
@@ -517,5 +669,55 @@ fn language_smoke() {
             "{ext} {}",
             tree.root_node().to_sexp()
         );
+    }
+}
+
+impl File {
+    pub(crate) fn reset_vectors(&mut self) {
+        self.vector.clear();
+        for s in &mut self.symbols {
+            s.embedding.clear();
+        }
+    }
+}
+impl Symbol {
+    pub(crate) fn callable(&self) -> bool {
+        self.kind.contains("function")
+            || self.kind.contains("method")
+            || self.kind == "constructor_declaration"
+            || (self.kind == "variable_declarator"
+                && (self.signature.contains("=>") || self.signature.contains("function")))
+    }
+}
+
+#[test]
+fn test_calls_belong_to_ast_declarations() {
+    for (ext, src) in [
+        ("rs", "#[test]\nfn plain(){probe();}"),
+        ("rs", "#[tokio::test]\nasync fn async_case(){probe();}"),
+        ("js", "describe('suite',()=>{it('works',()=>probe())})"),
+        ("ts", "test('works',()=>probe())"),
+        ("py", "def test_probe():\n    probe()"),
+        (
+            "py",
+            "class Checks(unittest.TestCase):\n    def testProbe(self):\n        probe()",
+        ),
+        (
+            "java",
+            "class Checks { @Test public void works(){probe();} }",
+        ),
+        ("go", "package a\nfunc TestProbe(t *testing.T){probe()}"),
+    ] {
+        let mut parser = Parser::new();
+        parser.set_language(&language(ext).unwrap()).unwrap();
+        let tree = parser.parse(src, None).unwrap();
+        let mut syms = vec![Symbol::default()];
+        visit(ext, tree.root_node(), src, &mut syms, 0, 0);
+        assert!(
+            syms.iter().any(|s| s.test && s.calls.contains("probe")),
+            "{ext} {}",
+            tree.root_node().to_sexp()
+        );
+        assert!(!syms[0].calls.contains("probe"));
     }
 }

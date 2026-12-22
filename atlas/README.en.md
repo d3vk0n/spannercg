@@ -90,7 +90,7 @@ Select a model in **Models**. Atlas verifies downloaded files and runs a test qu
 
 Hybrid mode uses reciprocal rank fusion with a constant of 60. The initial E5/Jina weights are 75/25 for queries containing Russian letters and 45/55 otherwise. Evaluate these defaults on your own repository.
 
-Atlas embeds the path and up to 32 symbols per file. Jina uses signatures when available and up to 256 tokens. Other models use names and up to 128 tokens.
+Atlas embeds file summaries (path and first 32 declarations), then functions and methods individually. The first run rebuilds older snapshots and needs more disk space and memory. Semantic search combines vector similarity, BM25 over split identifiers and call graph signals. Results may include functions as well as files. Test discovery follows reverse calls and recognizes AST patterns for Rust, JS/TS, Python, Java and Go, with filename heuristics as a fallback.
 
 ## Memory, limits and statistics
 

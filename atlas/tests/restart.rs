@@ -95,10 +95,37 @@ fn persistence() {
     );
     assert!(call(h, "get_impact", json!({"q":"orders"})).contains("entry"));
     call(h, "remember_decision", json!({"text":"Keep V2 endpoints"}));
-    sleep(Duration::from_millis(500));
+    // Wait for the persisted function vectors, not only the file summary.
+    let shard = h
+        .join("data")
+        .join(
+            blake3::hash(a.to_str().unwrap().as_bytes())
+                .to_hex()
+                .as_str(),
+        )
+        .join(format!("{}.zst", blake3::hash(b"main.ts").to_hex()));
+    let mut ready = false;
+    for _ in 0..100 {
+        if let Ok(bytes) = fs::read(&shard) {
+            let snapshot: Value =
+                serde_json::from_slice(&zstd::decode_all(&bytes[..]).unwrap()).unwrap();
+            let symbols = snapshot["symbols"].as_array().unwrap();
+            if symbols.len() == 3
+                && symbols[1..]
+                    .iter()
+                    .all(|s| s["embedding"].as_array().is_some_and(|v| !v.is_empty()))
+            {
+                assert_ne!(symbols[1]["embedding"], symbols[2]["embedding"]);
+                ready = true;
+                break;
+            }
+        }
+        sleep(Duration::from_millis(50));
+    }
+    assert!(ready, "missing function vectors");
     assert!(call(h, "get_architecture", json!({})).contains("\"embedded\":1"));
     drop(service);
-    fs::write(a.join("other.rs"), "fn offline_edit() {}").unwrap();
+    fs::write(a.join("other.rs"), "fn offline_edit() {}\n#[test] fn checks_edit(){offline_edit();}\nfn getUserPermissions() {}").unwrap();
     let service = start(h);
     let d = call(h, "get_architecture", json!({}));
     assert!(
@@ -107,6 +134,10 @@ fn persistence() {
             && d.contains("offline_edit"),
         "{d}"
     );
+    assert!(call(h, "find_tests", json!({"q":"offline_edit"})).contains("checks_edit"));
+    let hits: Value =
+        serde_json::from_str(&call(h, "semantic_search", json!({"q":"user permissions"}))).unwrap();
+    assert_eq!(hits[0]["name"], "getUserPermissions");
     let text = call(
         h,
         "get_task_context",

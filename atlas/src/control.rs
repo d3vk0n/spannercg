@@ -156,9 +156,10 @@ pub fn manage(
                 if rescan {
                     g.sync(r);
                 }
-                for f in g.files.values_mut() {
-                    if f.encoder != model {
-                        f.vector.clear()
+                for path in g.files.keys().cloned().collect::<Vec<_>>() {
+                    if g.files[&path].encoder != model {
+                        g.files.get_mut(&path).unwrap().reset_vectors();
+                        g.schedule(&path);
                     }
                 }
             }

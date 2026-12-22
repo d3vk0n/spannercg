@@ -1,6 +1,7 @@
 mod catalog;
 mod context;
 mod control;
+mod search;
 mod setup;
 mod skills;
 #[cfg(unix)]

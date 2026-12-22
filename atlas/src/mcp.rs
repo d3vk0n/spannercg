@@ -13,7 +13,7 @@ const TOOLS: [(&str, &str); 14] = [
     ("search_code", "Find symbols by q, an identifier or path."),
     (
         "semantic_search",
-        "Local embedding search over filenames and symbol names. Supply q.",
+        "Hybrid BM25, call graph and embedding search over files and functions. Supply q.",
     ),
     (
         "get_task_context",
