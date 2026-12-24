@@ -28,17 +28,17 @@ Check **Statistics** for activity. In the graph, search by meaning or symbol nam
 
 ## Install from an archive on Apple Silicon
 
-Download the [Atlas release](https://github.com/d3vk0n/spannercg/releases/tag/atlas-0.6.0) for your platform and verify it against SHA256SUMS. For Apple Silicon, run these commands in the download directory.
+Download the [Atlas release](https://github.com/d3vk0n/spannercg/releases/tag/atlas-0.9.2) for your platform and verify it against SHA256SUMS. For Apple Silicon, run these commands in the download directory.
 
 ```sh
-tar -xzf atlas-0.6.0-darwin-arm64.tar.gz
+tar -xzf atlas-0.9.2-darwin-arm64.tar.gz
 ./atlas install
 ```
 
 For the multi-platform npm archive, use Node.js 22.19+ and npm.
 
 ```sh
-npx --yes --package=./dsh-atlas-local-0.6.0.tgz atlas install
+npx --yes --package=./dsh-atlas-local-0.9.2.tgz atlas install
 ```
 
 Both commands install the standalone service. Choose one installation method. Models download separately.
@@ -174,7 +174,7 @@ Run from the atlas directory. Packaging requires Node.js.
 cargo build --release --locked
 cargo test --release --locked --bin atlas-local
 node scripts/pack.mjs
-node scripts/plugin-smoke.mjs dist/dsh-atlas-local-0.6.0.tgz
+node scripts/plugin-smoke.mjs dist/dsh-atlas-local-0.9.2.tgz
 ```
 
 For the Unix persistence test, run `target/release/atlas-local assets` before `cargo test --release --locked`. The [packaging workflow](../.github/workflows/atlas.yml) targets macOS and Linux on arm64/x64 and Windows on x64. Only macOS arm64 has been verified locally. See [catalog.rs](src/catalog.rs), [setup.rs](src/setup.rs) and [assets.sha256](assets.sha256) for asset versions and checksums.

@@ -82,19 +82,19 @@ Atlas помогает найти реализацию по смыслу, про
 
 В аналитике раздел «Экспериментальный режим» показывает накопленные с последнего сброса парные измерения для всех проектов, включая запросы без выигрыша. Обычный и отправленный ответы считаются локально токенизатором DeepSeek V3.2. Разница уже учтена в общей экономии. Среднее время включает упаковку и сравнение, без самого поиска и генерации модели. Для проверки на macOS или Linux после сборки выполните `python3 benchmarks/context.py target/release/atlas-local --experiment`.
 
-## Установка Atlas 0.6.0
+## Установка Atlas 0.9.2
 
 ### 1. Скачайте один архив
 
-Откройте [Releases → Atlas 0.6.0](https://github.com/d3vk0n/spannercg/releases/tag/atlas-0.6.0) и разверните **Assets**. Для готовой программы не нужны Rust, Node.js, Docker или Cloud Spanner. Нужны Git, curl, tar и доступ к GitHub и Hugging Face. Установите и один раз запустите тот редактор или агент, с которым будете работать.
+Откройте [Releases → Atlas 0.9.2](https://github.com/d3vk0n/spannercg/releases/tag/atlas-0.9.2) и разверните **Assets**. Для готовой программы не нужны Rust, Node.js, Docker или Cloud Spanner. Нужны Git, curl, tar и доступ к GitHub и Hugging Face. Установите и один раз запустите тот редактор или агент, с которым будете работать.
 
 | Система | Файл |
 | --- | --- |
-| Mac с чипом Apple M1 или новее | `atlas-0.6.0-darwin-arm64.tar.gz` |
-| Mac с процессором Intel | `atlas-0.6.0-darwin-x64.tar.gz` |
-| Linux x86_64 | `atlas-0.6.0-linux-x64.tar.gz` |
-| Linux aarch64 | `atlas-0.6.0-linux-arm64.tar.gz` |
-| Windows x64 | `atlas-0.6.0-win32-x64.zip` |
+| Mac с чипом Apple M1 или новее | `atlas-0.9.2-darwin-arm64.tar.gz` |
+| Mac с процессором Intel | `atlas-0.9.2-darwin-x64.tar.gz` |
+| Linux x86_64 | `atlas-0.9.2-linux-x64.tar.gz` |
+| Linux aarch64 | `atlas-0.9.2-linux-arm64.tar.gz` |
+| Windows x64 | `atlas-0.9.2-win32-x64.zip` |
 
 На Mac чип указан в меню  → «Об этом Mac». На Linux выполните `uname -m`. Скачайте также `SHA256SUMS`. Сравните строку для своего файла с выводом команды ниже. При несовпадении остановитесь и скачайте файл заново. Архивы Source code предназначены для самостоятельной сборки.
 
@@ -106,7 +106,7 @@ Atlas помогает найти реализацию по смыслу, про
 
 ```sh
 cd ~/Downloads
-file=atlas-0.6.0-darwin-arm64.tar.gz
+file=atlas-0.9.2-darwin-arm64.tar.gz
 shasum -a 256 "$file"  # на Linux можно использовать sha256sum "$file"
 grep -F "$file" SHA256SUMS
 ```
@@ -114,9 +114,9 @@ grep -F "$file" SHA256SUMS
 Если суммы совпали, выполните
 
 ```sh
-mkdir -p atlas-0.6.0
-tar -xzf "$file" -C atlas-0.6.0
-./atlas-0.6.0/atlas install
+mkdir -p atlas-0.9.2
+tar -xzf "$file" -C atlas-0.9.2
+./atlas-0.9.2/atlas install
 export PATH="$HOME/.local/bin:$PATH"
 atlas doctor
 ```
@@ -127,7 +127,7 @@ atlas doctor
 
 ```powershell
 cd "$HOME\Downloads"
-$file = "atlas-0.6.0-win32-x64.zip"
+$file = "atlas-0.9.2-win32-x64.zip"
 Get-FileHash $file -Algorithm SHA256
 Select-String -SimpleMatch $file SHA256SUMS
 ```
@@ -135,8 +135,8 @@ Select-String -SimpleMatch $file SHA256SUMS
 Если суммы совпали, выполните
 
 ```powershell
-Expand-Archive $file -DestinationPath .\atlas-0.6.0
-.\atlas-0.6.0\atlas.exe install
+Expand-Archive $file -DestinationPath .\atlas-0.9.2
+.\atlas-0.9.2\atlas.exe install
 & "$HOME\.local\share\atlas\atlas-local.exe" doctor
 ```
 
@@ -164,7 +164,7 @@ Expand-Archive $file -DestinationPath .\atlas-0.6.0
 
 ### Другие варианты
 
-Для установки через npm с Node.js 22.19+ скачайте из того же релиза `dsh-atlas-local-0.6.0.tgz` и в папке загрузок выполните `npx --yes --package=./dsh-atlas-local-0.6.0.tgz atlas install`. Это та же фоновая служба. Режим плагина описан ниже.
+Для установки через npm с Node.js 22.19+ скачайте из того же релиза `dsh-atlas-local-0.9.2.tgz` и в папке загрузок выполните `npx --yes --package=./dsh-atlas-local-0.9.2.tgz atlas install`. Это та же фоновая служба. Режим плагина описан ниже.
 
 ## Сборка из исходников
 
