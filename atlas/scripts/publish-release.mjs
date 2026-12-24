@@ -28,10 +28,10 @@ const api=async(path,method='GET',json)=>{
 const ref=await api(`/repos/${repo}/git/ref/tags/${tag}`).catch(()=>null)
 if(!ref)throw Error(`Tag ${tag} is not on ${repo}. Push it first.`)
 console.log('tag',tag,'→',ref.object.sha.slice(0,7))
-let release=await api(`/repos/${repo}/releases/tags/${tag}`).catch(()=>null)
+const found=await api(`/repos/${repo}/releases/tags/${tag}`).catch(()=>null)
 const data={name,tag_name:tag,body:readFileSync(body,'utf8'),draft:process.argv.includes('--draft'),prerelease:process.argv.includes('--prerelease')}
-release=release?await api(`/repos/${repo}/releases/${release.id}`,'PATCH',data):await api(`/repos/${repo}/releases`,'POST',data)
-console.log((ref?'updated':'created')?'',release.html_url)
+const release=found?await api(`/repos/${repo}/releases/${found.id}`,'PATCH',data):await api(`/repos/${repo}/releases`,'POST',data)
+console.log(found?'updated release':'created release',release.html_url)
 for(const file of assets){
  const asset=basename(file)
  const old=(await api(`/repos/${repo}/releases/${release.id}/assets`)).find(a=>a.name===asset)
