@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Publish an Atlas GitHub release from locally built artifacts.
 // Token comes from the git credential helper, nothing is stored here.
+// GitHub deletes a release together with its tag: move the tag first, then upload
+// every asset, otherwise the previous release and its files are already gone.
 import {readFileSync} from 'node:fs'
 import {basename} from 'node:path'
 import {spawnSync} from 'node:child_process'
@@ -42,5 +44,13 @@ for(const file of assets){
  if(!r.ok)throw Error(`upload ${asset}: ${r.status} ${text.slice(0,200)}`)
  console.log('  ▲',asset,JSON.parse(text).size,'bytes')
 }
-console.log('assets:',(await api(`/repos/${repo}/releases/${release.id}/assets`)).map(a=>a.name).join(', '))
+const list=(await api(`/repos/${repo}/releases/${release.id}/assets`)).map(a=>a.name)
+console.log('assets:',list.join(', '))
+const sums=assets.find(f=>basename(f)==='SHA256SUMS')
+if(sums){
+ const want=readFileSync(sums,'utf8').split('\n').map(l=>l.trim().split(/\s+/)[1]).filter(Boolean)
+ const missing=want.filter(n=>!list.includes(n))
+ if(missing.length)throw Error(`Release lacks assets listed in SHA256SUMS: ${missing.join(', ')}`)
+ console.log('SHA256SUMS covers',want.length,'files and all of them are attached')
+}
 console.log(release.html_url)
