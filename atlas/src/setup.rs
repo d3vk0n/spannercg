@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
@@ -448,6 +448,30 @@ pub fn cli(args: &[String], cwd: &Path) -> R {
     let cmd = args.get(1).map(String::as_str).unwrap_or("help");
     let dry = env::var_os("ATLAS_PORTABLE").is_some();
     match cmd {
+        "team" => {
+            let mut args: Value = serde_json::from_reader(std::io::stdin().take(16384))
+                .map_err(|_| "Expected team_task JSON on stdin")?;
+            let values = args.as_object_mut().ok_or("Expected a JSON object")?;
+            let root = crate::context::project(cwd.to_str().ok_or("Invalid path")?)
+                .ok_or("Run in a Git checkout")?;
+            if values.get("root").is_some_and(|r| r != &root) {
+                return Err("Project root mismatch".into());
+            }
+            values.insert("root".into(), json!(root));
+            let m = json!({"id":1,"jsonrpc":"2.0","method":"tools/call","params":{"name":"team_task","arguments":args}});
+            let response =
+                crate::mcp::exchange("atlas.sock", &m.to_string(), 5).map_err(|e| e.to_string())?;
+            let reply: Value =
+                serde_json::from_str(&response).map_err(|_| "Invalid service reply")?;
+            let result = &reply["result"];
+            let text = result["content"][0]["text"]
+                .as_str()
+                .ok_or("No team_task response")?;
+            if result["isError"] != false {
+                return Err(text.into());
+            }
+            println!("{text}");
+        }
         "install" | "update" => {
             if env::var_os("ATLAS_HOME").is_some() && !dry {
                 return Err("Use ATLAS_PORTABLE=1 with custom ATLAS_HOME".into());
@@ -487,6 +511,15 @@ pub fn cli(args: &[String], cwd: &Path) -> R {
             }
             if cmd == "update" && crate::skills::status()["atlas-code"] == true {
                 crate::skills::set("atlas-code", true)?;
+            }
+            if cmd == "update" && !dry {
+                for name in ["codex", "claude"] {
+                    if Path::new(&format!(".agent-{name}")).exists()
+                        && let Err(e) = crate::skills::upgrade_client(name)
+                    {
+                        eprintln!("Atlas {name} integration unchanged: {e}");
+                    }
+                }
             }
             service(true)?;
             println!(
@@ -589,7 +622,8 @@ pub fn cli(args: &[String], cwd: &Path) -> R {
         "dashboard" => dashboard()?,
         "--version" | "version" => println!("{}", env!("CARGO_PKG_VERSION")),
         _ => println!(
-            "Atlas {} • install [--no-dsh] | init [path] | sync [path] | remove [path] | status | doctor | dashboard | connect/disconnect dsh|codex|claude|cursor | update | uninstall | serve | mcp", env!("CARGO_PKG_VERSION")
+            "Atlas {} • install [--no-dsh] | init [path] | sync [path] | remove [path] | status | team | doctor | dashboard | connect/disconnect dsh|codex|claude|cursor | update | uninstall | serve | mcp",
+            env!("CARGO_PKG_VERSION")
         ),
     }
     Ok(())

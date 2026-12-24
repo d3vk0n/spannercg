@@ -2,15 +2,15 @@
 
 [Русский — установка и настройка](atlas/README.md) · [English — installation and setup](atlas/README.en.md)
 
-## Скачать и установить Atlas 0.6.0
+## Скачать и установить Atlas
 
-1. Откройте [готовые сборки для macOS, Linux и Windows](https://github.com/d3vk0n/spannercg/releases/tag/atlas-0.6.0). Выберите архив под свою систему и скачайте SHA256SUMS.
+1. Откройте [последний опубликованный релиз для macOS, Linux и Windows](https://github.com/d3vk0n/spannercg/releases/latest). Выберите архив под свою систему и скачайте SHA256SUMS.
 2. [Следуйте инструкции с командами для вашей системы](atlas/README.md#установка-atlas-060). Для DeepSeek Harness используйте `install`, для работы без Harness — `install --no-dsh` и, например, `atlas connect codex`.
 3. После установки откройте [Проекты](http://127.0.0.1:17843/), добавьте папку с Git-репозиторием и перезапустите агент.
 
-**Русский** · Atlas строит локальный граф кода на Rust. Подключите Git-проект в панели, включите навык `atlas-code` и спросите в Harness «Где проверяются права и какие тесты затронет правка?» Atlas автоматически подберёт до пяти ссылок на код. В разделе «Статистика» можно сравнить объём ответов до и после сокращения по всем проектам и отдельно по каждому. Индекс сохраняется после перезапуска. Для работы Atlas не нужны Cloud Spanner и Docker.
+**Русский** · Atlas строит локальный граф кода на Rust. Подключите Git-проект в панели, включите навык `atlas-code` и спросите в Harness «Где проверяются права и какие тесты затронет правка?» Atlas автоматически подберёт до пяти ссылок на код. В разделе «Статистика» можно сравнить объём ответов до и после сокращения по всем проектам и отдельно по каждому. Общий тумблер вверху панели выключает и включает все возможности Atlas: с выключенным Atlas агент работает как в стандартном Harness, Codex или DeepSeek. Индекс сохраняется после перезапуска. Для работы Atlas не нужны Cloud Spanner и Docker.
 
-**English** · Atlas builds a local code graph in Rust. Connect a Git repository in the dashboard, enable the `atlas-code` skill and ask Harness “Where are permissions checked, and which tests would this change affect?” Atlas automatically supplies up to five code references. The Statistics tab compares full and delivered token counts across all projects and for each project individually. The index survives restarts. Atlas runs without Cloud Spanner or Docker.
+**English** · Atlas builds a local code graph in Rust. Connect a Git repository in the dashboard, enable the `atlas-code` skill and ask Harness “Where are permissions checked, and which tests would this change affect?” Atlas automatically supplies up to five code references. The Statistics tab compares full and delivered token counts across all projects and for each project individually. The switch at the top of the dashboard turns Atlas off and on again: while it is off, an agent behaves exactly like a stock Harness, Codex or DeepSeek client. The index survives restarts. Atlas runs without Cloud Spanner or Docker.
 
 ## SpannerCG
 

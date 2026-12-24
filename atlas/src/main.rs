@@ -3,16 +3,20 @@ mod catalog;
 mod context;
 mod control;
 mod economy;
+mod experiment;
 mod performance;
+mod routing;
 mod search;
 mod session;
 mod setup;
 mod skills;
+mod team;
 #[cfg(unix)]
 use std::os::unix::{fs::PermissionsExt, net::UnixListener};
 mod index;
 mod mcp;
 mod model;
+mod orchestration;
 mod query;
 use index::Graph;
 use notify::Watcher;
@@ -38,6 +42,12 @@ fn main() {
     }
     std::env::set_current_dir(&dir).unwrap();
     let args: Vec<_> = std::env::args().collect();
+    if args.get(1).is_some_and(|v| v == "prompt-hook") {
+        if let Some(output) = routing::run(args.get(2).map(String::as_str).unwrap_or("")) {
+            println!("{output}")
+        }
+        return;
+    }
     if args
         .get(1)
         .is_some_and(|s| s != "serve" && s != "mcp" && s != "bundle")
@@ -135,6 +145,8 @@ fn main() {
     }
     let mut sys = sysinfo::System::new();
     let mut app = App {
+        team: Default::default(),
+        experiment: Default::default(),
         sessions: Default::default(),
         metrics_dirty: false,
         metrics: control::read("metrics.json"),
@@ -268,9 +280,25 @@ fn main() {
             false
         });
         app.sessions.expire();
+        // Switched off in the panel: keep the index on disk but do no local inference.
+        embed &= control::enabled();
         let event = events.recv_timeout(Duration::from_millis(if embed { 1 } else { 50 }));
         if let Ok(Event::Local(mut stream, m)) = event {
-            if m["method"] == "atlas/context" {
+            if m["method"] == "atlas/route" {
+                if let Some(note) = routing::route(&mut app, &m["params"]) {
+                    let _ = stream.write_all(note.as_bytes());
+                }
+            } else if m["method"] == "atlas/brief" {
+                if let Some(brief) = team::brief(&app, &m["params"]) {
+                    let _ = write!(stream, "{brief}");
+                }
+            } else if m["method"] == "atlas/team" {
+                if team::event(&mut app, &m["params"]).is_some() {
+                    let _ = stream.write_all(b"ok");
+                }
+            } else if m["method"] == "atlas/usage" {
+                let _ = context::usage(&mut app, &m["params"]);
+            } else if m["method"] == "atlas/context" {
                 if let Some(note) = context::lookup(&mut app, &m["params"]) {
                     let _ = stream.write_all(note.as_bytes());
                 }
@@ -338,6 +366,12 @@ fn main() {
                     "application/json",
                     json!({"service":"atlas","version":env!("CARGO_PKG_VERSION")}).to_string(),
                 )
+            } else if let Some(q) = req.url().strip_prefix("/team?") {
+                let root = form_urlencoded::parse(q.as_bytes())
+                    .find(|(k, _)| k == "root")
+                    .map(|(_, v)| v.into_owned())
+                    .unwrap_or_default();
+                ("application/json", team::snapshot(&app, &root).to_string())
             } else if req.url() == "/status" {
                 (
                     "application/json",
@@ -376,6 +410,7 @@ fn main() {
             app.metrics_dirty = control::write("./metrics.json", &app.metrics).is_err();
             metrics_flush = Instant::now();
         }
+        embed |= std::mem::take(&mut app.experiment.wake);
         if embed {
             embed = background.step(&mut app)
         }

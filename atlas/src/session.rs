@@ -12,6 +12,7 @@ type Digest = [u8; 32];
 struct Entry {
     scope: Digest,
     symbol: u64,
+    location: Digest,
     revision: String,
     lines: Vec<Digest>,
     at: Instant,
@@ -19,6 +20,7 @@ struct Entry {
 #[derive(Default)]
 pub(crate) struct Sessions {
     entries: VecDeque<Entry>,
+    relocated: u64,
     repeats: u64,
     patches: u64,
     saved: usize,
@@ -76,7 +78,7 @@ impl Sessions {
         }
     }
     pub(crate) fn stats(&self) -> Value {
-        json!({"unchanged":self.repeats,"patches":self.patches,"saved":self.saved})
+        json!({"relocated":self.relocated,"unchanged":self.repeats,"patches":self.patches,"saved":self.saved})
     }
     pub(crate) fn respond(
         &mut self,
@@ -84,6 +86,7 @@ impl Sessions {
         a: &Value,
         mut v: Value,
         budget: usize,
+        verified: bool,
     ) -> String {
         let regular = bounded(tok, v.clone(), budget);
         let Some(session) = a["session_id"]
@@ -125,8 +128,18 @@ impl Sessions {
         }
         let hashes: Vec<_> = lines.iter().map(|line| digest(line)).collect();
         let revision = blake3::hash(source.as_bytes()).to_hex()[..20].to_string();
+        // Inserting an earlier function changes the ordinal in the graph ID.
+        // Reuse across IDs only for byte-identical text at the same file/name.
+        let location = digest(&json!([node["file"], node["name"]]).to_string());
         let base = self.entries.iter().rev().find(|e| {
-            e.scope == scope && e.symbol == id && a["known_revision"].as_str() == Some(&e.revision)
+            e.scope == scope
+                && a["known_revision"].as_str() == Some(&e.revision)
+                && (e.symbol == id
+                    || (verified
+                        && node["file"].is_string()
+                        && node["name"].is_string()
+                        && e.location == location
+                        && e.lines == hashes))
         });
         let mut candidate = v.clone();
         let mut change = None;
@@ -158,6 +171,9 @@ impl Sessions {
         // Never register a clipped response or a patch that did not fit.
         let reduced = change.is_some();
         let mut response = if let Some((encoded, same, saved)) = change {
+            if base.is_some_and(|e| e.symbol != id) {
+                self.relocated += 1;
+            }
             self.saved += saved;
             if same {
                 self.repeats += 1
@@ -181,6 +197,7 @@ impl Sessions {
         self.entries.push_back(Entry {
             scope,
             symbol: id,
+            location,
             revision,
             lines: hashes,
             at: Instant::now(),
@@ -260,6 +277,7 @@ fn isolation_and_expiry() {
     store.entries.push_back(Entry {
         scope: scope("/one", "chat"),
         symbol: 1,
+        location: [0; 32],
         revision: "old".into(),
         lines: vec![],
         at: Instant::now() - Duration::from_secs(1801),

@@ -117,20 +117,40 @@ impl Background {
         self.busy
     }
 }
-fn next(app: &App) -> Option<Job> {
+// A hint can only reorder an existing job. Keep file vectors ahead of functions.
+fn pending<'a>(
+    g: &'a crate::index::Graph,
+    functions: bool,
+    hint: Option<&str>,
+) -> Option<(&'a String, Option<usize>, bool)> {
+    if functions {
+        let first = g.pending_functions.first_key_value()?;
+        let (path, queue) = hint
+            .and_then(|p| g.pending_functions.get_key_value(p))
+            .unwrap_or(first);
+        Some((path, Some(*queue.last()?), path != first.0))
+    } else {
+        let first = g.pending_files.first()?;
+        let path = hint.and_then(|p| g.pending_files.get(p)).unwrap_or(first);
+        Some((path, None, path != first))
+    }
+}
+fn next(app: &mut App) -> Option<Job> {
     for functions in [false, true] {
         for (root, g) in &app.graphs {
-            let (path, symbol) = if functions {
-                let Some((path, queue)) = g.pending_functions.first_key_value() else {
-                    continue;
-                };
-                (path, queue.last().copied())
-            } else {
-                let Some(path) = g.pending_files.first() else {
-                    continue;
-                };
-                (path, None)
+            let hint = app
+                .experiment
+                .priority
+                .as_ref()
+                .filter(|(r, _)| r == root)
+                .map(|(_, p)| p.as_str());
+            let Some((path, symbol, promoted)) = pending(g, functions, hint) else {
+                continue;
             };
+            if hint == Some(path.as_str()) || (hint.is_some() && functions) {
+                app.experiment.priority = None;
+            }
+            app.experiment.promoted += u64::from(promoted);
             let f = &g.files[path];
             let (text, code) = if let Some(i) = symbol {
                 let sym = &f.symbols[i];
@@ -177,5 +197,28 @@ fn next(app: &App) -> Option<Job> {
             });
         }
     }
+    app.experiment.priority = None;
     None
+}
+
+#[test]
+fn priority_never_adds_or_removes_jobs() {
+    let mut g = crate::index::Graph::default();
+    for path in ["a", "b"] {
+        g.pending_files.insert(path.into());
+        g.pending_functions.insert(path.into(), vec![1, 3]);
+    }
+    for functions in [false, true] {
+        let (path, idx, promoted) = pending(&g, functions, Some("b")).unwrap();
+        assert_eq!(path, "b");
+        assert_eq!(idx, functions.then_some(3));
+        assert!(promoted);
+        for hint in [None, Some("absent"), Some("a")] {
+            let (path, _, promoted) = pending(&g, functions, hint).unwrap();
+            assert_eq!(path, "a");
+            assert!(!promoted);
+        }
+    }
+    assert_eq!(g.pending_files.len(), 2);
+    assert_eq!(g.pending_functions["b"], [1, 3]);
 }

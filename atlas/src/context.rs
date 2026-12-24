@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Instant;
 
-fn project(cwd: &str) -> Option<String> {
+pub(crate) fn project(cwd: &str) -> Option<String> {
     let path = Path::new(cwd);
     if !path.is_absolute() {
         return None;
@@ -19,6 +19,23 @@ fn project(cwd: &str) -> Option<String> {
         }
     }
     None
+}
+
+// Harness TokenUsage separates uncached input, cache reads and cache writes.
+pub(crate) fn usage(app: &mut App, p: &Value) -> Option<()> {
+    if !crate::control::enabled() || !crate::experiment::enabled(&crate::control::settings()) {
+        return None;
+    }
+    let root = project(p["cwd"].as_str()?)?;
+    if !app.graphs.contains_key(&root) {
+        return None;
+    }
+    let n = |key: &str| p[key].as_u64().filter(|v| *v <= 100_000_000);
+    let sample = [1, n("input")?, n("output")?, n("read")?, n("write")?];
+    for (total, delta) in app.experiment.usage.iter_mut().zip(sample) {
+        *total = total.saturating_add(delta);
+    }
+    Some(())
 }
 
 fn note(result: &Value) -> Option<String> {
@@ -46,6 +63,9 @@ fn note(result: &Value) -> Option<String> {
 
 pub fn lookup(app: &mut App, p: &Value) -> Option<String> {
     let start = Instant::now();
+    if !crate::control::enabled() {
+        return None;
+    }
     let root = project(p["cwd"].as_str()?)?;
     if !app.graphs.contains_key(&root) {
         return None;

@@ -2,7 +2,8 @@ use crate::{
     index::atomic,
     setup::{dsh, exe},
 };
-use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use serde_json::{Value, json};
 use std::{fs, path::Path};
 type R<T> = Result<T, String>;
 const ITEMS: [(&str, &str, &str); 2] = [
@@ -44,7 +45,15 @@ fn edit(p: &Path, block: &str, enable: bool) -> R<()> {
     if before.is_empty() && !enable {
         return Ok(());
     }
-    let old = before.replace(block, "");
+    let mut old = before.replace(block, "");
+    if block.starts_with("# atlas-local-context begin\n") {
+        // Harness can insert one empty line before the managed closing marker.
+        let spaced = block.replace(
+            "\n# atlas-local-context end",
+            "\n\n# atlas-local-context end",
+        );
+        old = old.replace(&spaced, "");
+    }
     if old.contains(block.lines().next().unwrap()) {
         return Err(format!("Modified Atlas block: {}", p.display()));
     }
@@ -113,6 +122,25 @@ fn hook(home: &Path, enable: bool) -> R<()> {
     }
     Ok(())
 }
+fn previous_code(id: &str, body: &str, installed: &str) -> bool {
+    if id != "atlas-code" {
+        return false;
+    }
+    // 0.8.1 had a full managed skill without the 0.9 orchestration section.
+    // Its hash lets status/upgrade replace that exact official copy while
+    // still preserving an edited custom skill.
+    const KNOWN_PREVIOUS: &[&str] = &[
+        "c96de040acd2464a52a1cec02551e2becd2a9f5f794835e6db292ed0a3fbbb95",
+    ];
+    let digest = format!("{:x}", Sha256::digest(installed.as_bytes()));
+    KNOWN_PREVIOUS.contains(&digest.as_str())
+        || ["\n## Atlas team\n", "\n## Automatic routing\n"]
+            .iter()
+            .any(|marker| {
+                body.split_once(marker)
+                    .is_some_and(|(previous, _)| previous == installed)
+            })
+}
 pub fn status() -> Value {
     if std::env::var_os("ATLAS_BUNDLE").is_some() {
         let code = !Path::new(".disabled-atlas-code").exists();
@@ -124,7 +152,9 @@ pub fn status() -> Value {
     for (id, body, msg) in ITEMS {
         let path = h.join("skills").join(id).join("SKILL.md");
         out[id] = json!(
-            path.is_file() && read(&path).is_ok_and(|s| s == body) && doc.contains(&block(id, msg))
+            path.is_file()
+                && read(&path).is_ok_and(|s| s == body || previous_code(id, body, &s))
+                && doc.contains(&block(id, msg))
         )
     }
     out["hook"] = json!(
@@ -155,7 +185,8 @@ pub fn set(id: &str, enable: bool) -> R<()> {
 fn change(h: &Path, id: &str, enable: bool) -> R<()> {
     let (_, body, msg) = ITEMS.iter().find(|x| x.0 == id).ok_or("Unknown skill")?;
     let path = h.join("skills").join(id).join("SKILL.md");
-    if path.exists() && read(&path)? != *body {
+    let installed = read(&path)?;
+    if path.exists() && installed != *body && !previous_code(id, body, &installed) {
         return Err(format!("Existing custom skill: {}", path.display()));
     }
     if enable {
@@ -191,6 +222,83 @@ fn keep_other_rules() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+// Merge exactly our UserPromptSubmit group. Never touch trust decisions or
+// overwrite customer hooks, including modified copies of our own definition.
+fn prompt_config(
+    dir: &Path,
+    client: &str,
+    enable: bool,
+) -> R<Option<(std::path::PathBuf, Option<String>)>> {
+    let path = dir.join(if client == "codex" {
+        "hooks.json"
+    } else {
+        "settings.json"
+    });
+    let before = read(&path)?;
+    if before.is_empty() && !enable {
+        return Ok(None);
+    }
+    let mut doc: Value = if before.is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str(&before).map_err(|_| format!("Invalid JSON in {}", path.display()))?
+    };
+    let root = doc
+        .as_object_mut()
+        .ok_or("Expected a hooks configuration object")?;
+    let hooks = root
+        .entry("hooks")
+        .or_insert(json!({}))
+        .as_object_mut()
+        .ok_or("Invalid hooks")?;
+    let bin = exe().to_str().ok_or("Invalid Atlas path")?.to_owned();
+    #[cfg(unix)]
+    let quoted = format!("'{}'", bin.replace('\'', "'\"'\"'"));
+    #[cfg(windows)]
+    let quoted = format!("\"{bin}\"");
+    let group = json!({"hooks":[{"type":"command","command":format!("{quoted} prompt-hook {client}"),"timeout":4}]});
+    let mut changed = false;
+    for event in ["UserPromptSubmit", "SubagentStart", "SubagentStop"] {
+        if !enable && !hooks.contains_key(event) {
+            continue;
+        }
+        let groups = hooks
+            .entry(event)
+            .or_insert(json!([]))
+            .as_array_mut()
+            .ok_or_else(|| format!("Invalid {event}"))?;
+        if groups.contains(&group) == enable {
+            continue;
+        }
+        changed = true;
+        if enable {
+            groups.push(group.clone())
+        } else {
+            groups.retain(|v| v != &group);
+            if groups.is_empty() {
+                hooks.remove(event);
+            }
+        }
+    }
+    if !changed {
+        return Ok(None);
+    }
+    if hooks.is_empty() {
+        root.remove("hooks");
+    }
+    let text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
+    Ok(Some((path, Some(text + "\n"))))
+}
+pub(crate) fn upgrade_client(name: &str) -> R<()> {
+    let dir = crate::setup::home().join(format!(".{name}"));
+    let rules = if name == "codex" {
+        "AGENTS.md"
+    } else {
+        "CLAUDE.md"
+    };
+    install_client(&dir, Some(rules), true, true, || Ok(()))
+}
+
 // Cursor discovers personal skills directly. Codex and Claude also read global rules.
 pub fn connect(
     dir: &Path,
@@ -198,8 +306,25 @@ pub fn connect(
     enable: bool,
     configure: impl FnOnce() -> R<()>,
 ) -> R<()> {
+    install_client(dir, rules, enable, false, configure)
+}
+fn install_client(
+    dir: &Path,
+    rules: Option<&str>,
+    enable: bool,
+    upgrade_only: bool,
+    configure: impl FnOnce() -> R<()>,
+) -> R<()> {
     let mut changes = Vec::new();
-    let mut doc = rules.map(|name| dir.join(name));
+    if let Some(client) = match rules {
+        Some("AGENTS.md") => Some("codex"),
+        Some("CLAUDE.md") => Some("claude"),
+        _ => None,
+    } && let Some(edit) = prompt_config(dir, client, enable)?
+    {
+        changes.push(edit);
+    }
+    let mut doc = rules.filter(|_| !upgrade_only).map(|name| dir.join(name));
     let original = doc.as_deref().map(read).transpose()?.unwrap_or_default();
     let mut next = original.clone();
     for (id, body, msg) in ITEMS {
@@ -207,10 +332,13 @@ pub fn connect(
         let owned = path.with_file_name(".atlas-installed");
         if enable {
             if path.exists() {
-                if read(&path)? != body {
+                let installed = read(&path)?;
+                if previous_code(id, body, &installed) {
+                    changes.push((path, Some(body.to_owned())));
+                } else if installed != body && !previous_code(id, body, &installed) {
                     return Err(format!("Existing custom skill: {}", path.display()));
                 }
-            } else {
+            } else if !upgrade_only {
                 changes.push((path, Some(body.to_owned())));
                 if !owned.exists() {
                     changes.push((owned, Some(id.to_owned())));
@@ -297,4 +425,58 @@ fn client_skills_follow_connection() {
         assert_eq!(read(&rules).unwrap(), "Keep\n");
         fs::remove_dir_all(dir).unwrap();
     }
+}
+
+#[test]
+fn upgrade_preserves_custom_rules_and_accepts_harness_whitespace() {
+    let (id, body, _) = ITEMS[0];
+    let (old, _) = body.split_once("\n## Atlas team\n").unwrap();
+    assert!(previous_code(id, body, old));
+    assert!(!previous_code(id, body, &format!("{old}custom")));
+    let dir = std::env::temp_dir().join(format!("atlas-whitespace-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("patch.yml");
+    let block = "# atlas-local-context begin\nmanaged\n# atlas-local-context end\n";
+    fs::write(
+        &file,
+        "keep\n# atlas-local-context begin\nmanaged\n\n# atlas-local-context end\n",
+    )
+    .unwrap();
+    edit(&file, block, true).unwrap();
+    assert_eq!(read(&file).unwrap(), format!("keep\n{block}"));
+    fs::write(&file, block.replace("managed", "custom")).unwrap();
+    assert!(edit(&file, block, true).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn managed_hooks_preserve_other_handlers() {
+    let dir = std::env::temp_dir().join(format!("atlas-hook-test-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let original = json!({"other":{"keep":true},"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"example"}]}]}});
+    for (client, file) in [("claude", "settings.json"), ("codex", "hooks.json")] {
+        let path = dir.join(file);
+        fs::write(&path, original.to_string()).unwrap();
+        let (_, v) = prompt_config(&dir, client, true).unwrap().unwrap();
+        fs::write(&path, v.unwrap()).unwrap();
+        assert!(prompt_config(&dir, client, true).unwrap().is_none());
+        let value: Value = serde_json::from_str(&read(&path).unwrap()).unwrap();
+        let handlers = value["hooks"]["UserPromptSubmit"].as_array().unwrap();
+        assert_eq!(handlers.len(), 2);
+        assert!(
+            handlers[1]["hooks"][0]["command"]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!("prompt-hook {client}"))
+        );
+        let (_, v) = prompt_config(&dir, client, false).unwrap().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&v.unwrap()).unwrap(),
+            original
+        );
+        fs::write(&path, "invalid").unwrap();
+        assert!(prompt_config(&dir, client, true).is_err());
+        assert_eq!(read(&path).unwrap(), "invalid");
+    }
+    fs::remove_dir_all(dir).unwrap();
 }

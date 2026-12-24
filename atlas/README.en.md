@@ -1,4 +1,4 @@
-# Atlas 0.6.0 · Local code graph for DeepSeek Harness
+# Atlas 0.9.2 · Local code graph and shared orchestrator for AI agents
 
 [Русский](README.md) · **English**
 
@@ -49,6 +49,21 @@ Both commands install the standalone service. Choose one installation method. Mo
 - **atlas-review** instructs the agent to check affected callers and tests. The agent decides which tools to invoke.
 
 Standalone mode writes skills under `$DSH_HOME/skills`, manages sections in `AGENTS.md` and connects the `agent/pre-step` adapter when the Desktop profile exists. You can remove either skill in the dashboard.
+
+## Switch Atlas off
+
+The switch at the top of the dashboard turns off every agent-facing capability at once. With Atlas on, agents see the MCP tools, both skills, automatic context and team routing. With Atlas off, an agent behaves exactly like a stock DeepSeek Harness, Codex or Claude Code client:
+
+| Effect | Behaviour when off |
+| --- | --- |
+| MCP | `tools/list` is empty, `tools/call` returns a short "Atlas is switched off" error, `initialize` sends no Atlas instructions |
+| Harness bundle | the plugin unregisters `atlas-code`, `atlas-review` and its `ctx.mcpManager` entry, and registers them again when you switch Atlas back on |
+| Automatic context | the `agent/pre-step` hook injects nothing and no session events are reported |
+| Codex and Claude hooks | `atlas prompt-hook` prints nothing, so no extra context reaches the model |
+| Team and workflows | `team_task`, `atlas_orchestrate` and card events stay closed |
+| Background work | embedding calculation pauses; the index and project memory on disk are untouched |
+
+The state is the marker file `~/.local/share/atlas/.disabled-atlas`, so the service, the Harness plugin and the standalone hooks read one value. A change reaches new agent steps within a few seconds and needs no restart. A client that keeps an old MCP connection still sees its cached tool list, but every call is refused with the explanation, and the list becomes empty on reconnect. Individual skill and team switches remain in Settings; the master switch overrides them.
 
 ## Run as a Harness plugin
 

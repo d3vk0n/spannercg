@@ -34,13 +34,37 @@ button:disabled{opacity:.55;cursor:default}
 .tokenTrack{height:10px;background:#303e4b;border-radius:6px;overflow:hidden;margin-top:6px}
 .tokenTrack i{background:#94b6ed;border-radius:inherit}
 .tokenRow:last-child i{background:#81ecc6}
+#teamSummary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+#teamSummary div,#teamJobs details{background:#192129;border:1px solid #334351;border-radius:12px;padding:14px}
+#teamSummary b{display:block;color:#81ecc6;font-size:26px;margin-top:8px}
+#teamStamp{color:#81ecc6}#team small,#team p{color:#b4c3d3}#teamJobs details{margin:8px 0}
+#teamJobs summary{cursor:pointer;line-height:2}#teamJobs summary small{display:block}
+#teamJobs,#teamLog{overflow-wrap:anywhere}.teamEvent{display:grid;grid-template-columns:minmax(135px,1fr) 2fr auto auto;gap:12px;align-items:center;padding:11px 0;border-bottom:1px solid #293845}
+.teamEvent code{color:#b7d3ff}.teamBadge{display:inline-block;background:#293847;color:#d4deed;font-size:13px;border-radius:6px;padding:4px 8px;line-height:1.3;margin-right:8px}
+.teamBadge:is([data-status=failed],[data-status=blocked],[data-status=stale]){background:#452d26;color:#ffbe92}
+.teamBadge:is([data-status=running],[data-status=done],[data-status=completed]){background:#173830;color:#81ecc6}
+.stages{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}
+@media(max-width:680px){.teamEvent{grid-template-columns:1fr 1fr}.teamEvent small{text-align:right}}
+#power{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:14px 18px;margin:0 0 16px;background:#192129;border:1px solid #293845;border-radius:12px}
+#power.off{background:#1f1a15;border-color:#5c4a2d}
+#power label{display:flex;align-items:center;gap:10px;margin:0;font-weight:600;white-space:nowrap;cursor:pointer}
+#power input{width:auto;margin:0;accent-color:#81ecc6}
+#power.off input{accent-color:#ffbe92}
+#power .state{min-width:78px}
+#power.off .state{color:#ffbe92}
+#power p{flex:1;min-width:230px;margin:0;font-size:13px}
 </style>
 <header><strong><b>◈</b> ATLAS</strong><select id="lang" aria-label="Язык / Language"><option value="ru">Русский</option><option value="en">English</option></select><select id="projects"></select><i id="stats"></i></header>
-<main><p id="scope"></p><div id="overview"></div><nav id="tabs">
-<button data-tab="graph" class="active">Граф</button><button data-tab="repos">Проекты</button><button data-tab="memory">Память</button><button data-tab="models">Модели</button><button data-tab="agents">Агенты</button><button data-tab="skills">Навыки</button><button data-tab="analytics">Статистика</button><button data-tab="settings">Настройки</button>
+<main><div id="power"><label><input type="checkbox" role="switch" id="atlasOn"><span>Atlas</span><b class="state" id="powerState"></b></label><p id="powerNote"></p></div><p id="scope"></p><div id="overview"></div><nav id="tabs">
+<button data-tab="graph" class="active">Граф</button><button data-tab="team">Команда</button><button data-tab="repos">Проекты</button><button data-tab="memory">Память</button><button data-tab="models">Модели</button><button data-tab="agents">Агенты</button><button data-tab="skills">Навыки</button><button data-tab="analytics">Статистика</button><button data-tab="settings">Настройки</button>
 </nav>
 <div id="banner" role="status"></div>
 <div id="proposal" hidden><h3>Агент предлагает подключить проект</h3><p id="proposed"></p><button id="accept">Индексировать</button> <button id="reject">Отклонить</button></div>
+<div id="team" class="panel" hidden>
+<h2>Команда</h2><p id="teamStamp"></p><div id="teamSummary"></div>
+<h3>Сейчас</h3><div id="teamJobs"></div><h3>Общие рабочие процессы</h3><div id="teamWorkflows"></div><h3>Журнал событий</h3>
+<p>Harness сообщает о ходе работы. MCP показывает обращения к Atlas. Этапы и результаты тестов в карточках заполняют исполнители.</p>
+<div id="teamLog"></div></div>
 <div id="repos" class="panel" hidden>
 <div id="summary" hidden><h2 id="summaryTitle">Сводка по проектам</h2><table aria-labelledby="summaryTitle"></table></div>
 <h2>Подключить Git-проект</h2>
@@ -57,7 +81,7 @@ button:disabled{opacity:.55;cursor:default}
 <p id="modelProgress" role="status"></p></div>
 <div id="agents" class="panel" hidden><h2>Подключение через MCP</h2><p>При подключении автоматически установятся навыки atlas-code и atlas-review. Перезапусти агент после подключения. Для Codex и Claude Code требуется доступная в PATH команда CLI.</p><div id="integrations"></div><h3>Первый запрос</h3><pre>Найди точку входа проекта и покажи, кто её вызывает.</pre><p>Команда для других клиентов stdio</p><pre id="command"></pre></div>
 <div id="skills" class="panel" hidden><h2>Навыки DeepSeek Harness</h2><p>Для подключённых проектов контекст подбирается без упоминания Atlas. В запрос к модели могут попасть пути файлов и имена символов. Подключение нового проекта требует подтверждения.</p><div id="skillRows"></div><p id="hookStatus"></p><p>После изменения навыков перезапусти Harness и начни новый чат. Инструкции хранятся в каталоге DeepSeek Harness.</p></div>
-<div id="analytics" class="panel" hidden><h2>Использование Atlas</h2><div id="resources"></div><h3>Производительность</h3><div id="perf" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px"></div><p id="estimate"></p><h3>Экономия контекста</h3>
+<div id="analytics" class="panel" hidden><h2>Использование Atlas</h2><div id="resources"></div><h3>Производительность</h3><div id="perf" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px"></div><p id="estimate"></p><h3>Экспериментальный режим</h3><div id="experimentStats"></div><h3>Экономия контекста</h3>
 <div id="savings"><section>Все запросы<div id="globalSaving"></div></section>
 <section id="projectCard"><label for="savingRoot">Проект</label><select id="savingRoot"></select><div id="projectSaving"></div></section></div>
 <p>История до начала учёта по проектам и запросы без проекта входят только в общий итог. «Сокращено» показывает разницу между полным и ограниченным ответом по токенизатору DeepSeek V3.2. Это не оценка стоимости сессии.</p>
@@ -65,6 +89,10 @@ button:disabled{opacity:.55;cursor:default}
 <button id="clear">Сбросить счётчики</button></div>
 <div id="settings" class="panel" hidden><h2>Индексация и контекст</h2><label>Исключить каталоги и файлы по имени через запятую<input id="exclude" placeholder="fixtures,generated,cache"></label><label>Максимальный размер файла, КиБ (16–4096)<input id="maxKiB" type="number" min="16" max="4096" required></label><h3>Режим ответа</h3><label>Профиль<select id="profile"><option value="economy">Экономный</option><option value="balanced">Сбалансированный</option><option value="quality">Максимальное качество</option></select></label>
 <p id="profileNote"></p>
+<label class="choice"><input type="checkbox" role="switch" id="teamEnabled">Команда Atlas</label>
+<p>Локальные задачи и события агентов для всех подключённых проектов. Задачи сохраняются на диске, события остаются в памяти.</p>
+<label class="choice"><input type="checkbox" role="switch" id="experimental">Экспериментальный режим</label>
+<p>После сохранения Atlas автоматически упаковывает результаты MCP-поиска в таблицу, если она короче. Таблица меняет структуру JSON только без явного формата. В сбалансированном профиле также проверяются исходники, меняется приоритет индексации и локально учитываются токены DeepSeek из Harness. См. аналитику.</p>
 <label>Кеш, МиБ (0–512, 0 отключает кеш)<input id="cacheMiB" type="number" min="0" max="512" required></label>
 <label>Цена за миллион входных токенов, USD<input id="rate" type="number" min="0" max="1000000" step="any" required></label>
 <label>Бюджет ответа MCP в токенах<input type="number" id="budget" min="64" max="32000" required></label><button id="prefs">Сохранить настройки</button><p>Диапазон от 64 до 32 000 токенов. Агент может задать бюджет для отдельного запроса. Для диагностики выполни atlas doctor.</p></div>
@@ -75,6 +103,10 @@ button:disabled{opacity:.55;cursor:default}
 <script>
 const en=localStorage.getItem('atlas.language')==='en'
 const strings={
+ "Команда":"Team","Сейчас":"Live activity","Журнал событий":"Event log","Команда Atlas":"Atlas team",
+ "Общие рабочие процессы":"Shared workflows",
+ "Harness сообщает о ходе работы. MCP показывает обращения к Atlas. Этапы и результаты тестов в карточках заполняют исполнители.":"Harness reports live activity. MCP shows calls to Atlas. Stages and test results on task cards are agent reports.",
+ "Локальные задачи и события агентов для всех подключённых проектов. Задачи сохраняются на диске, события остаются в памяти.":"Local tasks and agent events for all connected projects. Tasks are saved on disk, events in memory.",
  "Atlas · Граф кода": "Atlas · Code graph",
  "Русский": "Russian",
  "Граф": "Graph",
@@ -128,6 +160,8 @@ const strings={
  "Кеш, МиБ (0–512, 0 отключает кеш)":"Cache, MiB (0–512, 0 disables caching)",
  "Цена за миллион входных токенов, USD":"USD per million input tokens",
  "Бюджет ответа MCP в токенах": "MCP response budget in tokens",
+ "Экспериментальный режим": "Experimental mode",
+ "После сохранения Atlas автоматически упаковывает результаты MCP-поиска в таблицу, если она короче. Таблица меняет структуру JSON только без явного формата. В сбалансированном профиле также проверяются исходники, меняется приоритет индексации и локально учитываются токены DeepSeek из Harness. См. аналитику.": "Once saved, Atlas automatically returns MCP search results as a table when shorter. Tables change the JSON structure only without an explicit format. Balanced mode also checks source freshness, prioritizes indexing and counts DeepSeek usage from Harness locally. See Analytics.",
  "Сохранить настройки": "Save settings",
  "Диапазон от 64 до 32 000 токенов. Агент может задать бюджет для отдельного запроса. Для диагностики выполни atlas doctor.": "Range from 64 to 32,000 tokens. Agents can set a budget per request. Run atlas doctor for diagnostics.",
  "Архитектурные решения и связи между проектами": "Architecture decisions and cross-project links",
@@ -184,7 +218,13 @@ const strings={
  " МиБ   ·   CPU ": " MiB   ·   CPU ",
  "%   ·   Индекс ": "%   ·   Index ",
  "Сбросить локальную статистику?": "Reset local analytics?",
- "Служба недоступна": "Service unavailable"
+ "Служба недоступна": "Service unavailable",
+ "Включено": "On",
+ "Выключено": "Off",
+ "ВЫКЛЮЧЕНО": "OFF",
+ "Агенты используют инструменты Atlas, навыки и автоподбор контекста.": "Agents use Atlas tools, skills and automatic context.",
+ "Atlas выключен: агенты работают стандартно для Harness, Codex или DeepSeek — без инструментов Atlas, навыков и автоподбора. Индекс, память и эта страница остаются доступными.": "Atlas is off: agents behave exactly as in standard Harness, Codex or DeepSeek — no Atlas tools, skills or automatic context. The index, project memory and this page stay available.",
+ "Переключение действует на новые шаги агента в течение нескольких секунд. Перезапуск не нужен.": "A switch applies to new agent steps within a few seconds. No restart is needed."
 }
 const tr=t=>en?(strings[t]??t):t
 const usages={hybrid:'Two models search names and signatures. Results are combined by rank.',e5:'Everyday multilingual queries, including Russian. Default model.','e5-base':'Multilingual task descriptions. Uses more memory than E5 Small.','jina-code':'Code and signature search. English queries work best.',mini:'The smallest model. Short English queries.'}
@@ -260,7 +300,8 @@ async function load(id){
  if(tick!==seq)return
  if(d.error)throw Error(d.error)
  $('projects').replaceChildren(...d.projects.map(p=>new Option(basename(p),p,false,p===d.root)))
- $('stats').textContent='●  '+(en?'LOCAL':'ЛОКАЛЬНО')+'  ·  0.6.0'
+ if(tab==='team')refreshTeam()
+ statsPill()
  $('modelProgress').textContent=tr('Векторы проекта · ')+d.embedded+tr(' из ')+d.files
  renderCards(d.root,d)
  if($('memroot').textContent!==d.root||$('memo').value===original||$('memo').value===d.memory){$('memroot').textContent=d.root;original=d.memory;$('memo').value=original}
@@ -282,13 +323,14 @@ async function load(id){
  }catch(e){$('stats').textContent=String(e)}
 }
 $('query').oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>load(),180)}
-$('searchMode').onchange=()=>load();$('projects').onchange=()=>load();$('mode').onchange=()=>load(selected);
+$('searchMode').onchange=()=>load();$('projects').onchange=()=>{clearTeam();load()};$('mode').onchange=()=>load(selected);
 let state, original='', tab='graph'
 function show(t){
  tab=t
  history.replaceState(null,'','#'+t)
  for(const el of document.querySelectorAll('.panel'))el.hidden=el.id!==t
  for(const btn of document.querySelectorAll('nav button'))btn.classList.toggle('active',btn.dataset.tab===t)
+ if(t==='team')refreshTeam()
  if(t==='skills'||t==='analytics'||t==='agents'||t==='repos')refresh()
  if(t==='graph'&&!state?.ready.length&&state){show('repos');return}
  if(t==='memory'&&!$('projects').value)$('banner').textContent=tr('Сначала подключи проект')
@@ -297,6 +339,19 @@ for(const btn of document.querySelectorAll('nav button'))btn.onclick=()=>show(bt
 function el(tag,text){const e=document.createElement(tag);e.textContent=text;return e}
 function action(text,fn){const b=el('button',text);b.onclick=fn;return b}
 function message(t){$('banner').textContent=t}
+function statsPill(){
+ const on=!state||state.enabled!==false
+ $('stats').textContent=(on?'●  ':'○  ')+((on?(en?'LOCAL':'ЛОКАЛЬНО'):(en?'OFF':'ВЫКЛЮЧЕНО')))+'  ·  '+(state?.version??'—')
+ $('stats').style.color=on?'':'#ffbe92'
+}
+function renderPower(){
+ const on=state.enabled!==false
+ $('power').classList.toggle('off',!on)
+ $('atlasOn').checked=on
+ $('powerState').textContent=on?tr('Включено'):tr('Выключено')
+ $('powerNote').textContent=(on?tr('Агенты используют инструменты Atlas, навыки и автоподбор контекста.'):tr('Atlas выключен: агенты работают стандартно для Harness, Codex или DeepSeek — без инструментов Atlas, навыков и автоподбора. Индекс, память и эта страница остаются доступными.'))+' '+tr('Переключение действует на новые шаги агента в течение нескольких секунд. Перезапуск не нужен.')
+ statsPill()
+}
 async function change(op,data={}){
  message(tr('Выполняется…'))
  try{
@@ -400,8 +455,8 @@ $('savingRoot').onchange=()=>renderSavings(state)
 async function refresh(force=false){
  const s=await (await fetch('/status')).json();state=s
  $('proposal').hidden=!s.pending;$('proposed').textContent=s.pending||''
- $('stats').textContent='●  '+(en?'LOCAL':'ЛОКАЛЬНО')+'  ·  '+s.version
- if(force){$('profile').value=s.settings.profile||'balanced';$('cacheMiB').value=s.settings.cache_mib??32;$('rate').value=s.settings.rate??0;profileNote();$('maxKiB').value=s.settings.max_kib||4096;$('exclude').value=s.settings.exclude||'';$('budget').value=s.settings.budget||2500}
+ renderPower()
+ if(force){$('teamEnabled').checked=s.settings.team!==false;$('experimental').checked=s.settings.experimental===true;$('profile').value=s.settings.profile||'balanced';$('cacheMiB').value=s.settings.cache_mib??32;$('rate').value=s.settings.rate??0;profileNote();$('maxKiB').value=s.settings.max_kib||4096;$('exclude').value=s.settings.exclude||'';$('budget').value=s.settings.budget||2500}
  renderModels(s,force)
  renderSummary(s)
  $('command').textContent=JSON.stringify({command:s.command,args:['mcp']},null,2)
@@ -416,9 +471,9 @@ async function refresh(force=false){
  $('skillRows').replaceChildren(...['atlas-code','atlas-review'].map(skill=>{
  const row=el('div','');row.className='item'
  const title=skill==='atlas-code'?(en?'Automatic code context':'Автоподбор контекста'):(en?'Change review and tests':'Проверка изменений и тестов')
- const active=s.skills[skill]
+ const active=s.skills[skill],live=active&&s.enabled!==false
  const info=el('span',title)
- info.append(el('small',skill+' · '+(active?(en?'Installed':'Установлен'):(en?'Not installed':'Не установлен'))))
+ info.append(el('small',skill+' · '+(live?(en?'Installed':'Установлен'):active?(en?'Installed · Atlas is off':'Установлен · Atlas выключен'):(en?'Not installed':'Не установлен'))))
  row.append(info,action(active?(en?'Remove':'Удалить'):(en?'Install':'Установить'),()=>change('skill',{skill,enable:!active})))
  return row
  }))
@@ -427,12 +482,136 @@ async function refresh(force=false){
  renderSavings(s)
  renderPerformance(s)
  $('counts').replaceChildren(...Object.entries(s.metrics).map(([name,v])=>{const r=el('tr','');for(const t of [name,v.calls,v.errors,v.tokens,v.trimmed,(v.ms/v.calls).toFixed(1),s.performance?.p95?.[name]?.toFixed(1)??'—'])r.append(el('td',t));return r}))
+ if(!s.ready.includes($('projects').value))clearTeam()
  if(!s.ready.length) {$('projects').disabled=true; $('scope').textContent='';$('overview').replaceChildren();if(tab==='graph')show('repos')}else $('projects').disabled=false
 }
 $('add').onsubmit=e=>{e.preventDefault();change('add',{root:$('path').value.trim()})}
 $('accept').onclick=()=>change('add',{root:state.pending})
 $('reject').onclick=()=>change('reject')
 $('save').onclick=()=>change('memory',{root:$('projects').value,text:$('memo').value,previous:original})
+function renderExperiment(s){
+ const enabled=s.settings.experimental===true
+ const active=enabled && (s.settings.profile||'balanced')==='balanced'
+ const status=!enabled?(en?'Off':'Выключен'):active?(en?'On':'Включён'):(en?'Paused · requires Balanced':'Приостановлен · нужен сбалансированный профиль')
+ const box=$('experimentStats')
+ box.replaceChildren(el('strong',status))
+ const x=s.performance?.experiment
+ if(x){
+  box.append(el('h4',en?'Since service start or reset':'С запуска службы или сброса'),
+   el('p',en?`Source checks · ${x.checks} · Refresh attempts · ${x.refreshes} · Blocked replies · ${x.blocked}`:`Проверено исходников · ${x.checks} · Попыток обновления · ${x.refreshes} · Заблокировано ответов · ${x.blocked}`),
+   el('p',en?`Reused after ID change · ${s.performance.sessions.relocated} · Index jobs promoted · ${x.promoted}`:`Повторов после смены ID · ${s.performance.sessions.relocated} · Задач индексации поднято в очереди · ${x.promoted}`))
+  const u=x.usage,total=u.input+u.read+u.write
+  const hit=total?(100*u.read/total).toFixed(1)+'%':'—'
+  box.append(el('strong','DeepSeek · Harness'),
+   el('p',u.calls?(en?`Replies · ${u.calls} · Input · ${total} · Cache reads · ${u.read} (${hit}) · Output · ${u.output}`:`Ответов · ${u.calls} · Вход · ${total} · Из кеша · ${u.read} (${hit}) · Выход · ${u.output}`):(en?'No usage received from Harness.':'Данные о расходе из Harness пока не поступали.')),
+   el('small',en?'Reported for connected projects only. Includes the full request, not just Atlas.':'Данные по подключённым проектам включают весь запрос, в том числе контекст Atlas.'))
+ }
+ box.append(el('h4',en?'MCP search since reset':'Поиск MCP с момента сброса'))
+ let before=0,after=0,calls=0,changed=0,us=0
+ for(const name of ['search_code','semantic_search']){
+  const m=s.metrics[name]?.experiment
+  if(!m)continue
+  before+=m.before;after+=m.after;calls+=m.calls;changed+=m.changed;us+=m.us
+ }
+ if(!calls){
+  box.append(el('p',en?'No comparisons yet. Run search_code or semantic_search without format.':'Сравнений пока нет. Нужен вызов search_code или semantic_search без format.'))
+  return
+ }
+ const saved=before-after
+ const percent=before?(100*saved/before).toFixed(1)+'%':'—'
+ box.append(el('p',en?`Shorter replies since reset · ${changed} / ${calls}`:`Сокращено ответов с момента сброса · ${changed} из ${calls}`),
+  el('strong',(en?'Baseline → sent · ':'Обычный ответ → отправлено · ')+before+' → '+after+(en?' tokens':' токенов')),
+  el('p',(en?'Additional savings · ':'Дополнительная экономия · ')+saved+' ('+percent+')'),
+  el('p',(en?'Mean packing and comparison time · ':'Среднее время упаковки и сравнения · ')+(us/calls/1000).toFixed(3)+(en?' ms':' мс')),
+  el('small',en?'Same search results, counted locally with DeepSeek V3.2. Included in overall savings. API billing may differ.':'Одни и те же результаты поиска, локальный подсчёт DeepSeek V3.2. Уже входит в общую экономию. Расход API может отличаться.'))
+}
+const teamWords={
+ analyst:['Бизнес-аналитик','Business analyst'],architect:['Архитектор','Architect'],developer:['Разработчик','Developer'],qa:['Тестировщик','QA'],reviewer:['Ревьюер','Reviewer'],
+ running:['В работе','Running'],ready:['Готово к старту','Ready'],waiting:['Ждёт зависимостей','Waiting'],blocked:['Заблокировано','Blocked'],cancelled:['Отменено','Cancelled'],done:['Закрыто','Done'],completed:['Завершено','Completed'],failed:['Ошибка','Failed'],aborted:['Прервано','Aborted'],stale:['Нет свежих данных','No recent update'],pass:['Принято','Passed'],block:['Блокировка','Blocked'],rework:['На доработку','Rework'],cancel:['Отмена','Cancelled']
+}
+const teamWord=k=>teamWords[k]?.[Number(en)]??k
+const teamTime=n=>new Date(n*1000).toLocaleTimeString(en?'en-GB':'ru-RU')
+function badge(key){
+ const b=el('span',teamWord(key));b.className='teamBadge';b.dataset.status=key;return b
+}
+let teamBusy=false,lastTeam=''
+function clearTeam(){
+ lastTeam=''
+ for(const id of ['teamSummary','teamJobs','teamLog','teamStamp','teamWorkflows'])$(id).replaceChildren()
+}
+function drawTeam(d){
+ const active=d.tasks.filter(t=>t.state==='running')
+ const live=[]
+ const seen=new Set()
+ for(const e of d.events){
+  if(seen.has(e.actor))continue
+  seen.add(e.actor)
+  if(d.enabled&&e.state==='running'&&d.now-e.at<=90)live.push(e)
+ }
+ const summary=$('teamSummary')
+ summary.replaceChildren()
+ const metrics=en?['Live signals','Assigned stages','Waiting / blocked','Tasks closed']:['Активные сигналы','Назначено этапов','Ожидают / блокированы','Задачи закрыты']
+ ;[live.length,active.length,d.tasks.filter(t=>['waiting','blocked'].includes(t.state)).length,d.tasks.filter(t=>t.state==='done').length].forEach((value,i)=>{
+  const item=el('div','');item.append(el('small',metrics[i]),el('b',String(value)));summary.append(item)
+ })
+ const jobs=$('teamJobs'),log=$('teamLog')
+ const workflows=$('teamWorkflows')
+ const expanded=new Set([...jobs.querySelectorAll('details[open]')].map(e=>e.dataset.id))
+ jobs.replaceChildren();log.replaceChildren();workflows.replaceChildren()
+ const events=(list,box,current)=>{
+  for(const e of list){
+   const row=el('div','');row.className='teamEvent'
+   const who=el('strong',e.actor)
+   if(e.parent)who.append(el('small',' ↳ '+e.parent))
+   row.append(who,el('code',e.action),badge(e.state==='running'&&!current?(en?'Started':'Старт'):e.state),el('small',teamTime(e.at)))
+   box.append(row)
+  }
+ }
+ if(live.length)events(live,jobs,true)
+ else jobs.append(el('p',en?'No active signals in the past 90 seconds.':'За последние 90 секунд нет сигналов активной работы.'))
+ jobs.append(el('h3',en?'Tasks and handoffs':'Микрозадачи и передача работы'))
+ if(d.workflows?.length){
+  for(const w of d.workflows){
+   const row=el('div','');row.className='teamEvent'
+   row.append(el('strong',w.title),el('code',w.id),badge(w.state),el('small',w.done+'/'+w.tasks+' · '+new Date(w.updated*1000).toLocaleString(en?'en-GB':'ru-RU')))
+   workflows.append(row)
+  }
+ }else workflows.append(el('p',en?'No shared workflows in this project. Start one with atlas_orchestrate.':'В этом проекте нет общих рабочих процессов. Запусти процесс через atlas_orchestrate.'))
+ if(!d.tasks.length)jobs.append(el('p',en?'No tasks for this project. Agents report stages through team_task.':'В этом проекте пока нет микрозадач. Агенты передают этапы через team_task.'))
+ for(const t of d.tasks.sort((a,b)=>b.updated-a.updated)){
+  const card=el('details','');card.dataset.id=t.id;card.open=expanded.has(t.id)
+  const title=el('summary','')
+  title.append(badge(t.state==='running'&&(!d.enabled||d.now-t.updated>300)?'stale':t.state),el('strong',t.title))
+  title.append(el('small',[t.owner,teamWord(t.stages[t.stage]),new Date(t.updated*1000).toLocaleString(en?'en-GB':'ru-RU')].filter(Boolean).join(' · ')))
+  const stages=el('div','');stages.className='stages'
+  t.stages.forEach((role,i)=>stages.append(badge(i<t.stage?'✓ '+teamWord(role):i===t.stage?'→ '+teamWord(role):teamWord(role))))
+  card.append(title,stages,el('p',t.acceptance),el('small','#'+t.id+(t.depends.length?' · '+(en?'Requires ':'Зависит от ')+t.depends.join(', '):'')))
+  for(const r of t.reports.slice().reverse())card.append(el('p',[teamTime(r.at),teamWord(r.role),r.owner,teamWord(r.action),r.evidence].filter(Boolean).join(' · ')))
+  jobs.append(card)
+ }
+ events(d.events,log,false)
+ if(!d.events.length)log.append(el('p',en?'Waiting for Harness or MCP events.':'Ожидание событий Harness или MCP.'))
+}
+async function refreshTeam(){
+ const root=$('projects').value
+ if(tab!=='team'||document.hidden||teamBusy||!root)return
+ teamBusy=true
+ try{
+  const res=await fetch('/team?'+new URLSearchParams({root}),{signal:AbortSignal.timeout(4500)})
+  const d=await res.json()
+  if(root!==$('projects').value||tab!=='team')return
+  if(d.error)throw Error(d.error)
+  $('teamStamp').textContent=[basename(root),d.enabled?(en?'Live':'Обновляется'):(en?'Off':'Выключено'),teamTime(d.now)].join(' · ')
+  const key=JSON.stringify([root,d.enabled,d.tasks,d.events,Math.floor(d.now/5)])
+  if(lastTeam!==key){drawTeam(d);lastTeam=key}
+ }catch(e){
+  lastTeam=''
+  $('teamStamp').textContent=(en?'No updates · ':'Нет обновлений · ')+e.message
+  for(const id of ['teamSummary','teamJobs','teamLog','teamWorkflows'])$(id).replaceChildren()
+ }finally{teamBusy=false}
+}
+setInterval(refreshTeam,1500)
+
 function profileNote(){
  const [budget,alt,depth]={economy:[1000,2,1],balanced:[2500,5,2],quality:[6000,10,4]}[$('profile').value]
  $('profileNote').textContent=en?`Default cap ${budget} tokens · up to ${alt} alternatives · depth ${depth}. Explicit MCP budgets override this cap.`:`Лимит профиля ${budget} токенов · до ${alt} альтернатив · глубина ${depth}. Явный бюджет MCP имеет приоритет.`
@@ -463,17 +642,25 @@ function renderPerformance(s){
  card(en?'Pending embeddings':'В очереди',String(p.pending))
  card(en?'Query inference':'Модели поиска',p.model_calls+' × · '+p.model_ms+' ms')
  card(en?'Background inference':'Фоновый расчёт',p.index_calls+' × · '+p.index_ms+' ms')
+ renderExperiment(s)
  const saved=savingTotals(s.metrics).saved
  $('estimate').textContent=(en?'Cache hit rates and p95 (last 256 calls per tool) are session metrics. ':'Попадания в кеш и p95 (последние 256 вызовов инструмента) относятся к текущему запуску. ')+(s.settings.rate?(en?'Estimated input savings at current price ':'Оценка экономии входных токенов по текущей цене ')+ '$'+(saved*s.settings.rate/1e6).toFixed(4):(en?'Set an input price in Settings for a cost estimate.':'Для оценки экономии в долларах укажи цену в настройках.'))
 }
-$('prefs').onclick=()=>{if($('cacheMiB').reportValidity()&&$('rate').reportValidity()&&$('budget').reportValidity()&&$('maxKiB').reportValidity())change('settings',{profile:$('profile').value,cache_mib:+$('cacheMiB').value,rate:+$('rate').value,max_kib:+$('maxKiB').value,exclude:$('exclude').value,budget:+$('budget').value,model:state.model})}
+$('prefs').onclick=()=>{if($('cacheMiB').reportValidity()&&$('rate').reportValidity()&&$('budget').reportValidity()&&$('maxKiB').reportValidity())change('settings',{team:$('teamEnabled').checked,experimental:$('experimental').checked,profile:$('profile').value,cache_mib:+$('cacheMiB').value,rate:+$('rate').value,max_kib:+$('maxKiB').value,exclude:$('exclude').value,budget:+$('budget').value,model:state.model})}
 $('modelSave').onclick=async()=>{
  const model=chosen().id;switching=true;updateButton()
  try{await change('settings',{exclude:state.settings.exclude||'',budget:state.settings.budget||3000,model})}
  finally{switching=false;updateButton()}
 }
 $('clear').onclick=()=>{if(confirm(tr('Сбросить локальную статистику?')))change('reset')}
+let powering=false
+$('atlasOn').onchange=async()=>{
+ if(powering)return
+ powering=true;$('atlasOn').disabled=true
+ try{await change('atlas',{enable:$('atlasOn').checked})}
+ finally{powering=false;$('atlasOn').disabled=false}
+}
 refresh(true).then(()=>{if(state.ready.length)load()}).catch(e=>message(e.message))
 setInterval(()=>{if(!document.hidden&&!switching)refresh().catch(()=>message(tr('Служба недоступна')))},10000)
-if(['models','skills','agents','settings','analytics','repos'].includes(location.hash.slice(1)))show(location.hash.slice(1))
+if(['models','skills','agents','settings','analytics','repos','team'].includes(location.hash.slice(1)))show(location.hash.slice(1))
 </script></html>

@@ -1,7 +1,7 @@
 {
   "name":"dsh-atlas-local",
-  "version":"0.6.0",
-  "description":"Local code graph, semantic search and project memory for DeepSeek Harness",
+  "version":"0.9.2",
+  "description":"Local code graph, shared agent workflows and project memory for DeepSeek Harness",
   "type":"module",
   "main":"index.mjs",
   "exports":{".":"./index.mjs","./package.json":"./package.json","./cordis.patch.yml":"./cordis.patch.yml"},

@@ -43,6 +43,13 @@ pub fn roots() -> Vec<String> {
 pub fn settings() -> Value {
     read("settings.json")
 }
+// One switch for every agent-facing Atlas capability. A marker file keeps the
+// state readable by the service, the Harness plugin and the prompt hook
+// without a shared cache that could go stale. Missing file means "on".
+pub const OFF: &str = "./.disabled-atlas";
+pub fn enabled() -> bool {
+    !Path::new(OFF).exists()
+}
 pub fn status(app: &App, sys: &mut System) -> Value {
     let pid = sysinfo::get_current_pid().unwrap();
     sys.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
@@ -81,9 +88,10 @@ pub fn status(app: &App, sys: &mut System) -> Value {
     }
     perf["vector_bytes"] = json!(bytes);
     perf["functions"] = json!(functions);
+    perf["experiment"] = app.experiment.status();
     perf["sessions"] = app.sessions.stats();
     perf["pending"] = json!(pending);
-    json!({"performance":perf,"summaries":summaries,"version":env!("CARGO_PKG_VERSION"),"roots":roots(),"pending":read("pending.json")["root"],"settings":settings(),"catalog":crate::catalog::list(),"model":app.model.name,"metrics":app.metrics,"rss":proc.map(|p|p.memory()),"cpu":proc.map(|p|p.cpu_usage()),"disk":disk,"skills":crate::skills::status(),"agents":crate::setup::agents(),"command":std::env::current_exe().ok(),"ready":app.graphs.keys().collect::<Vec<_>>()})
+    json!({"performance":perf,"summaries":summaries,"version":env!("CARGO_PKG_VERSION"),"roots":roots(),"pending":read("pending.json")["root"],"settings":settings(),"catalog":crate::catalog::list(),"model":app.model.name,"metrics":app.metrics,"rss":proc.map(|p|p.memory()),"cpu":proc.map(|p|p.cpu_usage()),"disk":disk,"skills":crate::skills::status(),"enabled":enabled(),"agents":crate::setup::agents(),"command":std::env::current_exe().ok(),"ready":app.graphs.keys().collect::<Vec<_>>()})
 }
 pub fn manage(
     app: &mut App,
@@ -184,8 +192,9 @@ pub fn manage(
             let rescan = settings()["exclude"] != exclude || settings()["max_kib"] != max_kib;
             write(
                 "./settings.json",
-                &json!({"profile":profile,"cache_mib":cache,"rate":rate,"max_kib":max_kib,"exclude":exclude,"budget":budget,"model":model}),
+                &json!({"team":a["team"].as_bool().or(previous["team"].as_bool()).unwrap_or(true),"experimental":a["experimental"].as_bool().or(previous["experimental"].as_bool()).unwrap_or(false),"profile":profile,"cache_mib":cache,"rate":rate,"max_kib":max_kib,"exclude":exclude,"budget":budget,"model":model}),
             )?;
+            app.experiment.priority = None;
             crate::performance::configure(cache);
             if let Some(m) = next {
                 app.model = m;
@@ -203,9 +212,20 @@ pub fn manage(
             }
         }
         "skill" => crate::skills::set(a["skill"].as_str().unwrap_or(""), a["enable"] == true)?,
+        "atlas" => {
+            if a["enable"] == true {
+                if Path::new(OFF).exists() {
+                    fs::remove_file(OFF).map_err(|e| e.to_string())?
+                }
+            } else {
+                atomic(Path::new(OFF), b"disabled").map_err(|e| e.to_string())?
+            }
+        }
         "agent" => crate::setup::agent(a["agent"].as_str().unwrap_or(""), a["enable"] == true)?,
         "reset" => {
             crate::performance::reset();
+            app.team = Default::default();
+            app.experiment = Default::default();
             app.sessions = Default::default();
             app.metrics = json!({});
             write("./metrics.json", &app.metrics)?

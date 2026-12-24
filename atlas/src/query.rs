@@ -7,6 +7,8 @@ use std::{
 };
 use tokenizers::Tokenizer;
 pub struct App {
+    pub(crate) team: crate::team::Team,
+    pub(crate) experiment: crate::experiment::Experiment,
     pub(crate) sessions: crate::session::Sessions,
     pub metrics: Value,
     pub metrics_dirty: bool,
@@ -17,19 +19,38 @@ pub struct App {
 pub fn memory(root: &str) -> std::path::PathBuf {
     format!("data/{}/architecture.md", hash(root)).into()
 }
-fn source(root: &str, n: &Value) -> String {
-    let Some(path) = Path::new(root)
-        .join(n["file"].as_str().unwrap_or(""))
-        .canonicalize()
-        .ok()
-        .filter(|p| {
-            p.starts_with(root) && p.is_file() && p.metadata().is_ok_and(|m| m.len() <= 4194304)
-        })
-    else {
-        return String::new();
-    };
+pub(crate) struct StaleSymbol {
+    pub path: String,
+    pub name: String,
+}
+fn source(
+    root: &str,
+    n: &Value,
+    check: Option<(&str, &mut Option<StaleSymbol>)>,
+) -> Result<String, String> {
+    let content = (|| {
+        let path = Path::new(root)
+            .join(n["file"].as_str().unwrap_or(""))
+            .canonicalize()
+            .ok()
+            .filter(|p| {
+                p.starts_with(root) && p.is_file() && p.metadata().is_ok_and(|m| m.len() <= 4194304)
+            })?;
+        fs::read_to_string(path).ok()
+    })();
+    if let Some((expected, stale)) = check
+        && !content
+            .as_ref()
+            .is_some_and(|s| expected == format!("v3:{}", hash(s)))
+    {
+        *stale = Some(StaleSymbol {
+            path: n["file"].as_str().unwrap_or_default().into(),
+            name: n["name"].as_str().unwrap_or_default().into(),
+        });
+        return Err("Stale source".into());
+    }
     let start = n["line"].as_u64().unwrap_or(1).saturating_sub(1);
-    fs::read_to_string(path)
+    Ok(content
         .unwrap_or_default()
         .lines()
         .skip(start as usize)
@@ -38,10 +59,18 @@ fn source(root: &str, n: &Value) -> String {
         .join("\n")
         .chars()
         .take(24000)
-        .collect()
+        .collect())
 }
 impl App {
     pub fn query(&mut self, a: &Value, tool: &str) -> Result<Value, String> {
+        self.query_inner(a, tool, None)
+    }
+    pub(crate) fn query_inner(
+        &mut self,
+        a: &Value,
+        tool: &str,
+        stale: Option<&mut Option<StaleSymbol>>,
+    ) -> Result<Value, String> {
         let roots: Vec<_> = self.graphs.keys().collect();
         if tool == "request_project" {
             return crate::control::pending(a["root"].as_str().unwrap_or(""));
@@ -237,6 +266,13 @@ impl App {
             return Ok(d);
         };
         let n = g.nodes.get(&id).ok_or("Symbol no longer exists")?;
+        let read_source = || {
+            source(
+                root,
+                n,
+                stale.map(|slot| (g.files[n["file"].as_str().unwrap()].digest.as_str(), slot)),
+            )
+        };
         let mode = match tool {
             "get_impact" | "find_tests" => "impact",
             "trace_flow" => "flow",
@@ -284,18 +320,18 @@ impl App {
             }
             let related: Vec<_> = cross.iter().filter(|c| c["file"] == n["file"]).collect();
             return Ok(
-                json!({"primary":n,"alternatives":alternatives,"dependencies":rel.iter().take(8).collect::<Vec<_>>(),"architecture":fit(&self.tok,&notes,400),"api_links":related,"source":source(root,n)}),
+                json!({"primary":n,"alternatives":alternatives,"dependencies":rel.iter().take(8).collect::<Vec<_>>(),"architecture":fit(&self.tok,&notes,400),"api_links":related,"source":read_source()?}),
             );
         }
         if tool == "get_symbol" {
-            return Ok(json!({"symbol":n,"source":source(root,n)}));
+            return Ok(json!({"symbol":n,"source":read_source()?}));
         }
         if tool != "dashboard" {
             return Ok(json!({"symbol":n,"links":rel,"truncated":d["truncated"]}));
         }
         d["symbol"] = n.clone();
         d["links"] = json!(rel);
-        d["source"] = json!(source(root, n));
+        d["source"] = json!(read_source()?);
         Ok(d)
     }
 }
@@ -322,4 +358,30 @@ fn language_weighting() {
     let en = fuse(rows, false);
     assert!(ru["names"] > ru["code"]);
     assert!(en["code"] > en["names"]);
+}
+
+#[test]
+fn verified_source_rejects_moved_or_missing_file() {
+    let dir = std::env::temp_dir().join(format!("atlas-snapshot-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let root = dir.to_str().unwrap();
+    let path = dir.join("sample.rs");
+    let node = json!({"file":"sample.rs","name":"one","line":1,"end":1});
+    let body = "fn one() {}";
+    let digest = format!("v3:{}", hash(body));
+    let mut stale = None;
+    fs::write(&path, body).unwrap();
+    assert_eq!(
+        source(root, &node, Some((&digest, &mut stale))).unwrap(),
+        body
+    );
+    assert!(stale.is_none());
+    fs::write(&path, format!("fn other() {{}}\n{body}")).unwrap();
+    assert!(source(root, &node, Some((&digest, &mut stale))).is_err());
+    assert_eq!(stale.take().unwrap().name, "one");
+    fs::remove_file(path).unwrap();
+    assert!(source(root, &node, Some((&digest, &mut stale))).is_err());
+    assert_eq!(stale.unwrap().path, "sample.rs");
+    fs::remove_dir(dir).unwrap();
 }

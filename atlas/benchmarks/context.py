@@ -21,7 +21,10 @@ parser.add_argument("--models", type=Path, default=Path.home()/".local/share/atl
 parser.add_argument("--model", default="e5")
 parser.add_argument("--mode", default="balanced")
 parser.add_argument("--cache", type=int, default=32)
+parser.add_argument("--experiment", action="store_true", help="Compare balanced search replies with lossless tables")
 args = parser.parse_args()
+if args.experiment and args.mode != "balanced":
+    parser.error("--experiment requires balanced mode")
 
 def invoke(name, **params):
     request = dict(jsonrpc="2.0", id=1, method="tools/call",
@@ -33,6 +36,30 @@ def invoke(name, **params):
         result = json.load(sock.makefile())["result"]
     assert not result["isError"], result
     return json.loads(result["content"][0]["text"])
+
+def compare_search():
+    for tool in ("search_code", "semantic_search"):
+        changed = 0
+        for i, q in enumerate(cases):
+            params = dict(q=q, token_budget=[250, 1000, 2500][i % 3])
+            baseline = invoke(tool, format="balanced", **params)
+            result = invoke(tool, **params)
+            if isinstance(result, dict) and "columns" in result:
+                changed += 1
+                assert all(len(row) == len(result["columns"]) for row in result["rows"])
+                rows = [dict(zip(result["columns"], row)) for row in result["rows"]]
+                result = dict(items=rows, truncated=True) if result.get("truncated") else rows
+            assert baseline == result, (tool, q)
+        for _ in range(100):
+            metrics = json.loads((home/"metrics.json").read_text())
+            stats = metrics.get(tool, {}).get("experiment", {})
+            if stats.get("calls") == len(cases):
+                break
+            time.sleep(.05)
+        assert stats["calls"] == len(cases) and stats["changed"] == changed
+        assert stats["before"] >= stats["after"]
+        assert metrics[tool]["tokens"] == stats["before"] + stats["after"]
+        print(json.dumps(dict(tool=tool, **stats)))
 
 def run():
     for _ in range(600):
@@ -54,8 +81,8 @@ def run():
         if name not in [h.get("name") for h in hits[:5]]: misses.append(name)
     for _ in range(100):
         if (home/"metrics.json").exists():
-            stats = json.loads((home/"metrics.json").read_text())["get_task_context"]
-            if stats["calls"]==2*len(cases): break
+            stats = json.loads((home/"metrics.json").read_text()).get("get_task_context", {})
+            if stats.get("calls")==2*len(cases): break
         time.sleep(.05)
     else: raise RuntimeError("metrics not flushed")
     print(json.dumps(dict(cases=len(cases), top5=len(cases)-len(misses), misses=misses,
@@ -63,13 +90,16 @@ def run():
           first_ms=round(statistics.median(first),2),repeat_ms=round(statistics.median(times),2),
           repeat_p95_ms=round(sorted(times)[47],2)),ensure_ascii=False))
 
+    if args.experiment:
+        compare_search()
+
 with tempfile.TemporaryDirectory(prefix="atlas-",dir="/tmp") as tmp:
     home=Path(tmp).resolve()
     root=home/"fixture"
     shutil.copytree(args.tree/"src",root/"src")
     (home/"models").symlink_to(args.models.resolve())
     (home/"projects.txt").write_text(str(root)+"\n")
-    (home/"settings.json").write_text(json.dumps(dict(model=args.model,profile=args.mode,cache_mib=args.cache)))
+    (home/"settings.json").write_text(json.dumps(dict(model=args.model,profile=args.mode,cache_mib=args.cache,experimental=args.experiment)))
     proc=subprocess.Popen([args.binary.resolve(),"serve"],env=dict(os.environ,ATLAS_HOME=str(home),ATLAS_PORT="0"))
     try: run()
     finally:
