@@ -546,3 +546,50 @@ fn evicted_closed_cards_do_not_block_resume() {
     assert_eq!(latest["workflow"], workflow);
     assert_eq!(latest["state"], "done");
 }
+
+#[test]
+fn codex_preloads_and_recalls_without_team() {
+    let home = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("atlas-codex-{}", std::process::id()));
+    let client = home.join("client");
+    fs::create_dir_all(&client).unwrap();
+    let models = PathBuf::from(std::env::var("HOME").unwrap()).join(".local/share/atlas/models");
+    std::os::unix::fs::symlink(models, home.join("models")).unwrap();
+    fs::write(home.join("projects.txt"), format!("{}\n", client.display())).unwrap();
+    fs::write(home.join("settings.json"), r#"{"team":false}"#).unwrap();
+    git(&client, &["init", "-q"]);
+    fs::write(
+        client.join("greeting.ts"),
+        "export function greeting() { return 'private body' }",
+    )
+    .unwrap();
+    let service = start(&home);
+    let submit = |session: &str, prompt: &str| {
+        let mut child = cmd(&home)
+            .args(["prompt-hook", "codex"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(),"{}",json!({"hook_event_name":"UserPromptSubmit","cwd":client,"session_id":session,"prompt":prompt})).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        if out.stdout.is_empty() {
+            return String::new();
+        }
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        reply["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let note = submit("a", "Fix callers of greeting");
+    assert!(note.contains("greeting.ts"), "{note}");
+    assert!(!note.contains("private body") && !note.contains("team_task"));
+    assert!(submit("b", "continue").is_empty());
+    assert!(submit("a", "продолжай").ends_with(&note));
+    drop(service);
+    fs::remove_dir_all(home).unwrap();
+}

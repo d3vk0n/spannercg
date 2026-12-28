@@ -247,7 +247,10 @@ pub fn bounded(tok: &Tokenizer, mut v: serde_json::Value, budget: usize) -> Stri
             "alternatives",
             "api_links",
             "dependencies",
+            "callers",
+            "tests",
             "links",
+            "rows",
             "projects",
         ] {
             while v[key].as_array().is_some_and(|x| !x.is_empty())

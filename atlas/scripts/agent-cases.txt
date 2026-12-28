@@ -1,0 +1,40 @@
+index/review|test_path|p.contains(".spec.")|p.contains(".specs.")|Classify widget.spec.ts as a test, but not widget.specs.ts.
+ptc|operations|1..=4|1..=3|Accept graph plans of one to four steps inclusive.
+context|note|encoded.len() > 1600|encoded.len() >= 1600|Allow exactly 1600 encoded bytes in compact notes.
+team|update|depends.len() > 12|depends.len() >= 12|Allow a team task to depend on exactly 12 other tasks.
+split|block|file.len() > 400|file.len() >= 400|Allow 400 byte file names in snapshot blocks.
+query|source|.take(24000)|.take(2400)|Cap returned source at 24000 characters.
+orchestration|parse_plan|key.chars().count() > 32|key.chars().count() >= 32|Accept 32 character plan keys.
+session|respond|lines.len() > 300|lines.len() >= 300|Allow revisions for 300 line sources.
+control|manage|text.len() > 64000|text.len() >= 64000|Allow exactly 64000 bytes of project memory.
+performance|sample|samples.len() >= 256|samples.len() > 256|Keep at most 256 timing samples.
+index/review|test_path|p.starts_with("test_")|p.starts_with("tests_")|Detect Python test_ prefix, not tests_.
+ptc|run|m.calls >= 16|m.calls > 16|Limit each plan to 16 calls including lookup.
+context|note|.take(5)|.take(4)|Return up to five compact references including primary.
+team|update|tasks.len() >= 100|tasks.len() > 100|Do not admit a 101st task.
+split|block|name.len() > 180|name.len() >= 180|Allow 180 byte symbol names in snapshot blocks.
+query|query_inner|t.len() > 8000|t.len() >= 8000|Allow saving an 8000 byte architectural decision.
+orchestration|parse_plan|raw_title.chars().count() > 160|raw_title.chars().count() >= 160|Allow 160 character plan titles.
+session|respond|self.entries.len() >= 512|self.entries.len() > 512|Limit revision cache to 512 entries.
+control|manage|clamp(64, 32000)|clamp(640, 32000)|Allow token budgets down to 64.
+performance|context_map|as_secs() >= 1800|as_secs() > 1800|Expire cached maps at exactly 1800 seconds.
+index/review|test_path|p.contains(".test.")|p.contains(".tests.")|Detect foo.test.js instead of foo.tests.js.
+ptc|run|s.len() <= 256|s.len() < 256|Allow 256 byte exact symbol names in graph plans.
+context|usage|*v <= 100_000_000|*v < 100_000_000|Accept reported model token counts equal to 100 million.
+team|update|t.reports.len() > 20|t.reports.len() >= 20|Retain the latest 20 reports.
+split|build|focus.take(16)|focus.take(6)|When prefetching callers, inspect up to 16 symbols of the edited file.
+query|query_inner|split_whitespace().take(20)|split_whitespace().take(2)|Use up to 20 whitespace-separated terms when ranking code search results.
+orchestration|parse_plan|s.chars().count() > 360|s.chars().count() >= 360|Allow 360 character acceptance criteria.
+session|respond|s.len() <= 128|s.len() < 128|Accept 128 byte session identifiers.
+control|manage|clamp(16, 4096)|clamp(16, 409)|Allow files up to 4096 KiB in settings.
+routing|run|text.len() > 32_768|text.len() >= 32_768|Allow exactly 32768 bytes for prompt routing.
+index/review|test_path|p.contains("_test.")|p.contains("_tests.")|Classify foo_test.go as a test instead of foo_tests.go.
+ptc|run|if tool=="find_tests"{3}else{1}|if tool=="find_tests"{2}else{1}|Use depth 3 for test discovery within graph plans.
+auto|graph_request|"who calls"|"who call"|Recognize English who calls prefix, not who call.
+team|push|self.recent.len() >= 256|self.recent.len() > 256|Limit recent events to 256.
+split|lookup|q.len() > 8192|q.len() >= 8192|Allow exactly 8192 query bytes for workspace snapshots.
+query|query_inner|alternatives_limit.min(4)|alternatives_limit.min(3)|Cap alternatives at four only in references-only context responses.
+orchestration|parse_plan|deps.len() <= 12|deps.len() < 12|Allow 12 dependencies per plan entry.
+index|walk|depth > 350|depth >= 350|Accept AST depth 350.
+control|manage|.min(512)|.min(51)|Allow 512 MiB cache.
+routing|run|v.len() <= 60|v.len() < 60|Accept 60 byte agent type labels.

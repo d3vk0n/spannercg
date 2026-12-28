@@ -204,6 +204,22 @@ fn persistence() {
         "{d}"
     );
     assert!(call(h, "find_tests", json!({"q":"offline_edit"})).contains("checks_edit"));
+    let bundle: Value = serde_json::from_str(&call(
+        h,
+        "get_task_context",
+        json!({"q":"offline_edit","explore":true,"token_budget":2000}),
+    ))
+    .unwrap();
+    assert_eq!(bundle["primary"]["name"], "offline_edit", "{bundle}");
+    assert_eq!(bundle["tests"][0]["name"], "checks_edit", "{bundle}");
+    assert!(bundle["source"].as_str().unwrap().contains("offline_edit"));
+    let tiny = call(
+        h,
+        "get_task_context",
+        json!({"id":bundle["primary"]["id"],"explore":true,"token_budget":64}),
+    );
+    let size: Value = serde_json::from_str(&call(h, "count_tokens", json!({"text":tiny}))).unwrap();
+    assert!(size["tokens"].as_u64().unwrap() <= 64);
     let hits: Value =
         serde_json::from_str(&call(h, "semantic_search", json!({"q":"user permissions"}))).unwrap();
     assert_eq!(hits[0]["name"], "getUserPermissions");
@@ -220,9 +236,53 @@ fn persistence() {
     sleep(Duration::from_secs(2));
     assert!(call(h, "search_code", json!({"q":"live_edit"})).contains("live_edit"));
     assert!(!call(h, "search_code", json!({"q":"offline_edit"})).contains("offline_edit"));
+    let metrics: Value =
+        serde_json::from_slice(&fs::read(h.join("metrics.json")).unwrap()).unwrap();
+    let symbols = &metrics["get_symbol"];
+    let project = &symbols["projects"][a.to_str().unwrap()];
+    assert!(project["reuse_tokens"].as_u64().unwrap() > 0);
+    assert_eq!(project["reuse_tokens"], symbols["reuse_tokens"]);
+    assert!(project["baseline_tokens"].as_u64() > project["result_tokens"].as_u64());
     fs::remove_file(a.join("other.rs")).unwrap();
     sleep(Duration::from_secs(2));
     assert_eq!(call(h, "search_code", json!({"q":"live_edit"})), "[]");
     drop(service);
     fs::remove_dir_all(h).unwrap()
+}
+
+#[test]
+fn explore_sends_all_direct_refs_within_budget() {
+    let home = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("atlas-fan-{}", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let models = PathBuf::from(std::env::var("HOME").unwrap()).join(".local/share/atlas/models");
+    std::os::unix::fs::symlink(models, home.join("models")).unwrap();
+    let root = home.join("client");
+    fs::create_dir(&root).unwrap();
+    fs::write(home.join("projects.txt"), format!("{}\n", root.display())).unwrap();
+    fs::write(
+        root.join("fan.rs"),
+        format!(
+            "fn fan_target() {{}}\n{}",
+            (0..10)
+                .map(|i| format!("fn fan_caller{i}() {{ fan_target() }}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        ),
+    )
+    .unwrap();
+    let service = start(&home);
+    let fan: Value = serde_json::from_str(&call(
+        &home,
+        "get_task_context",
+        json!({"q":"fan_target","explore":true,"depth":1,"token_budget":4000}),
+    ))
+    .unwrap();
+    assert_eq!(fan["callers"].as_array().unwrap().len(), 10, "{fan}");
+    assert_eq!(fan["graph_limited"], false, "{fan}");
+    assert!(fan.get("truncated").is_none(), "{fan}");
+    drop(service);
+    fs::remove_dir_all(home).unwrap()
 }

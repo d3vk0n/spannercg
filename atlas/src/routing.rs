@@ -4,6 +4,44 @@ use crate::{context, index, query::App, team};
 use serde_json::{Value, json};
 use std::io::Read;
 
+// Keep orchestration for multi-file work and explicit graph requests.
+// Only bypass the prompt hook for a narrow edit with a concrete location.
+fn local_edit(text: &str) -> bool {
+    use std::sync::LazyLock;
+    static FILE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)[\w-]+\.(?:rs|js|mjs|jsx|tsx?|py|go|java|cpp|h|css|html|md|json|toml|ya?ml)\b",
+        )
+        .unwrap()
+    });
+    text.chars().count() <= 180
+        && !text.contains('\n')
+        && FILE.find_iter(text).take(2).count() == 1
+        && ![
+            "atlas",
+            "impact",
+            "caller",
+            "depend",
+            "across",
+            "multiple",
+            "refactor",
+            "all ",
+            "public",
+            "api",
+            "миграц",
+            "вызов",
+            "вызыва",
+            "завис",
+            "влия",
+            "рефактор",
+            "публич",
+            "во всех",
+            "проект",
+        ]
+        .iter()
+        .any(|term| text.contains(term))
+}
+
 pub(crate) fn classify(text: &str) -> Option<&'static str> {
     let s = text.trim().to_lowercase();
     if s.is_empty()
@@ -163,6 +201,13 @@ pub(crate) fn classify(text: &str) -> Option<&'static str> {
     {
         return Some("large");
     }
+    if matches!(
+        first,
+        "fix" | "patch" | "update" | "исправь" | "обнови" | "почини"
+    ) && local_edit(&s)
+    {
+        return None;
+    }
     if ["опечат", "typo", "правописан", "цвет кнопки", "spelling"]
         .iter()
         .any(|k| s.contains(k))
@@ -179,7 +224,67 @@ pub(crate) fn classify(text: &str) -> Option<&'static str> {
     Some("normal")
 }
 
-pub(crate) fn route(app: &mut App, p: &Value) -> Option<String> {
+fn continuation(text: &str) -> bool {
+    matches!(
+        text.trim()
+            .trim_end_matches(['.', '!'])
+            .to_lowercase()
+            .as_str(),
+        "продолжай" | "продолжи" | "продолжим" | "continue" | "resume" | "keep going"
+    )
+}
+
+// Process-local only. Retain bounded references, never the prompt or chat history.
+#[derive(Default)]
+pub(crate) struct Hints(std::collections::VecDeque<(String, String, String)>);
+
+impl Hints {
+    fn replace(&mut self, root: &str, session: &str, note: Option<&str>) {
+        self.0.retain(|(r, s, _)| r != root || s != session);
+        if let Some(note) = note {
+            self.0
+                .push_front((root.into(), session.into(), note.into()));
+            self.0.truncate(64);
+        }
+    }
+
+    fn recall(&self, root: &str, session: &str) -> Option<String> {
+        let (_, _, note) = self.0.iter().find(|(r, s, _)| r == root && s == session)?;
+        Some(format!(
+            "Earlier Codex request in this session. References may be stale. Use atlas_resume only for a known matching workflow. {note}"
+        ))
+    }
+
+    pub(crate) fn route(&mut self, app: &mut App, p: &Value) -> Option<String> {
+        if !crate::control::enabled() {
+            return None;
+        }
+        if p["client"] != "codex" {
+            return team_route(app, p);
+        }
+        let root = context::project(p["cwd"].as_str()?)?;
+        if !app.graphs.contains_key(&root) {
+            return None;
+        }
+        let session = p["session"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 256)?;
+        let text = p["prompt"].as_str().filter(|s| s.len() <= 32768)?;
+        if continuation(text) {
+            return self.recall(&root, session);
+        }
+        classify(text)?;
+        let card = team_route(app, p);
+        let note = context::lookup(app, &json!({"cwd":root,"q":text}));
+        self.replace(&root, session, note.as_deref());
+        match (card, note) {
+            (Some(card), Some(note)) => Some(format!("{card}\n{note}")),
+            (card, note) => card.or(note),
+        }
+    }
+}
+
+fn team_route(app: &mut App, p: &Value) -> Option<String> {
     let root = context::project(p["cwd"].as_str()?)?;
     if !app.graphs.contains_key(&root) || !team::enabled() {
         return None;
@@ -252,7 +357,9 @@ pub(crate) fn run(client: &str) -> Option<Value> {
         return None;
     }
     let text = input["prompt"].as_str()?;
-    if text.len() > 32_768 || classify(text).is_none() {
+    if text.len() > 32_768
+        || (classify(text).is_none() && !(client == "codex" && continuation(text)))
+    {
         return None;
     }
     let params = json!({"cwd":input["cwd"],"client":client,"prompt":text,"session":input["session_id"],"turn":input["turn_id"]});
@@ -270,6 +377,8 @@ pub(crate) fn run(client: &str) -> Option<Value> {
 fn intent_is_conservative() {
     for s in [
         "Привет",
+        "Fix the label in src/view.tsx",
+        "Обнови заголовок в README.md",
         "Сделай план релиза",
         "Напиши стих",
         "Добавь обработчик без правок",
@@ -287,6 +396,10 @@ fn intent_is_conservative() {
     }
     for (s, size) in [
         ("Почини обработчик", "small"),
+        ("Fix callers of src/view.tsx", "small"),
+        ("Fix a.rs and b.rs", "small"),
+        ("Fix authentication in auth.rs", "large"),
+        ("Исправь зависимости в src/main.rs", "small"),
         ("Давай реализуй 0.8.1", "normal"),
         ("Please implement payment validation", "large"),
         ("Добавь авторизацию", "large"),
@@ -294,4 +407,23 @@ fn intent_is_conservative() {
     ] {
         assert_eq!(classify(s), Some(size), "{s}");
     }
+}
+
+#[test]
+fn codex_recall_is_bounded_and_session_scoped() {
+    assert!(continuation(" Продолжай! "));
+    assert!(!continuation("Continue fixing the parser"));
+    let mut hints = Hints::default();
+    hints.replace("/a", "1", Some("old"));
+    assert!(hints.recall("/b", "1").is_none());
+    assert!(hints.recall("/a", "2").is_none());
+    hints.replace("/a", "1", Some("new"));
+    assert!(hints.recall("/a", "1").unwrap().ends_with("new"));
+    hints.replace("/a", "1", None);
+    assert!(hints.recall("/a", "1").is_none());
+    for i in 0..65 {
+        hints.replace("/a", &i.to_string(), Some("note"));
+    }
+    assert!(hints.recall("/a", "0").is_none());
+    assert_eq!(hints.0.len(), 64);
 }

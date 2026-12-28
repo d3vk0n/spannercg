@@ -1,6 +1,6 @@
 {
   "name":"dsh-atlas-local",
-  "version":"0.9.2",
+  "version":"0.9.3",
   "description":"Local code graph, shared agent workflows and project memory for DeepSeek Harness",
   "type":"module",
   "main":"index.mjs",

@@ -660,6 +660,7 @@ app.get('/real', f);"#,
         g.insert(
             "external.rs".into(),
             File {
+                rust_json_calls: true,
                 digest: String::new(),
                 routes: vec![],
                 encoder: String::new(),

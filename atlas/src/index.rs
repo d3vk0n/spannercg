@@ -39,6 +39,8 @@ pub struct Symbol {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct File {
+    #[serde(default)]
+    rust_json_calls: bool,
     pub digest: String,
     pub symbols: Vec<Symbol>,
     pub routes: Vec<(String, bool)>,
@@ -306,6 +308,25 @@ fn walk(
             syms[parent].calls.insert(name);
         }
     }
+    // Rust macro arguments are token trees, not call_expression nodes.
+    // Only inspect expression positions in json!, never strings or other DSLs.
+    if ext == "rs"
+        && k == "identifier"
+        && n.next_sibling()
+            .is_some_and(|x| x.kind() == "token_tree" && text(x, s).starts_with('('))
+    {
+        let mut ancestor = n.parent();
+        while let Some(tree) = ancestor.filter(|t| t.kind() == "token_tree") {
+            ancestor = tree.parent();
+        }
+        if ancestor
+            .filter(|m| m.kind() == "macro_invocation")
+            .and_then(|m| m.child_by_field_name("macro"))
+            .is_some_and(|m| last_ident(m, s) == "json")
+        {
+            syms[parent].calls.insert(text(n, s).to_owned());
+        }
+    }
     if parent != original_parent {
         observe(n, parent, None);
     }
@@ -539,7 +560,7 @@ impl Graph {
                 .ok()
                 .and_then(|b| zstd::decode_all(&b[..]).ok())
                 .and_then(|b| serde_json::from_slice::<File>(&b).ok())
-                .filter(|f| f.digest == digest)
+                .filter(|f| f.digest == digest && (ext != "rs" || f.rust_json_calls))
             {
                 if paths.is_none() && !self.files.contains_key(&path) {
                     self.restored += 1;
@@ -564,6 +585,7 @@ impl Graph {
                     visit(ext, tree.root_node(), &s, &mut symbols, 0, 0);
                 }
                 let f = File {
+                    rust_json_calls: ext == "rs",
                     digest,
                     symbols,
                     routes: routes(&s),
@@ -722,6 +744,7 @@ impl Symbol {
 fn test_calls_belong_to_ast_declarations() {
     for (ext, src) in [
         ("rs", "#[test]\nfn plain(){probe();}"),
+        ("rs", "#[test] fn from_json(){json!(probe(1));}"),
         ("rs", "#[tokio::test]\nasync fn async_case(){probe();}"),
         ("js", "describe('suite',()=>{it('works',()=>probe())})"),
         ("ts", "test('works',()=>probe())"),

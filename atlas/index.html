@@ -24,6 +24,9 @@ table{width:100%;text-align:left;border-collapse:collapse;margin:24px 0}td,th{pa
 .choice a{color:#9abfff;font-size:13px}
 .choice small{color:#81ecc6}
 button:disabled{opacity:.55;cursor:default}
+#runRates,#runPick{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px}
+#runs select,#runs input{width:100%;margin-top:6px}
+#runStats td{font-variant-numeric:tabular-nums}
 #savings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:14px;margin-top:20px}
 #savings section{min-width:0;background:#192129;border:1px solid #293845;border-radius:12px;padding:18px}
 #savings select{width:100%;margin-bottom:10px}
@@ -84,7 +87,15 @@ button:disabled{opacity:.55;cursor:default}
 <div id="analytics" class="panel" hidden><h2>Использование Atlas</h2><div id="resources"></div><h3>Производительность</h3><div id="perf" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px"></div><p id="estimate"></p><h3>Экспериментальный режим</h3><div id="experimentStats"></div><h3>Экономия контекста</h3>
 <div id="savings"><section>Все запросы<div id="globalSaving"></div></section>
 <section id="projectCard"><label for="savingRoot">Проект</label><select id="savingRoot"></select><div id="projectSaving"></div></section></div>
-<p>История до начала учёта по проектам и запросы без проекта входят только в общий итог. «Сокращено» показывает разницу между полным и ограниченным ответом по токенизатору DeepSeek V3.2. Это не оценка стоимости сессии.</p>
+<section id="runs" hidden>
+<h3>Сессии DSH в выбранном проекте</h3>
+<div id="runPick"><label>Сессия<select id="runCurrent"></select></label><label>База сравнения<select id="runBase"></select></label></div>
+<p>Ставки модели в USD за миллион токенов</p>
+<div id="runRates"><label>Вход без кеша<input type="number" min="0" step="any" id="rate_input"></label><label>Чтение кеша<input type="number" min="0" step="any" id="rate_read"></label><label>Запись кеша<input type="number" min="0" step="any" id="rate_write"></label><label>Выход модели<input type="number" min="0" step="any" id="rate_output"></label></div>
+<table id="runStats"></table>
+<small>До 128 последних групп сессий с запуска или сброса. Изменение равно выбранной сессии минус база. Сравнивайте одинаковые задачи. Объём истории и повторов суммируется по запросам с ответом модели.</small>
+</section>
+<p>Карточки показывают чистую экономию выдачи Atlas с начала детального учёта. Минус означает рост. Таблица включает всю историю и только положительные сокращения. Изменение стоимости сессии требует отдельного сравнения.</p>
 <table><thead><tr><th>Инструмент</th><th>Вызовы</th><th>Ошибки</th><th>Токены</th><th>Сокращено</th><th>Среднее, мс</th><th>p95, ms</th></tr></thead><tbody id="counts"></tbody></table>
 <button id="clear">Сбросить счётчики</button></div>
 <div id="settings" class="panel" hidden><h2>Индексация и контекст</h2><label>Исключить каталоги и файлы по имени через запятую<input id="exclude" placeholder="fixtures,generated,cache"></label><label>Максимальный размер файла, КиБ (16–4096)<input id="maxKiB" type="number" min="16" max="4096" required></label><h3>Режим ответа</h3><label>Профиль<select id="profile"><option value="economy">Экономный</option><option value="balanced">Сбалансированный</option><option value="quality">Максимальное качество</option></select></label>
@@ -94,6 +105,11 @@ button:disabled{opacity:.55;cursor:default}
 <label class="choice"><input type="checkbox" role="switch" id="experimental">Экспериментальный режим</label>
 <p>После сохранения Atlas автоматически упаковывает результаты MCP-поиска в таблицу, если она короче. Таблица меняет структуру JSON только без явного формата. В сбалансированном профиле также проверяются исходники, меняется приоритет индексации и локально учитываются токены DeepSeek из Harness. См. аналитику.</p>
 <label>Кеш, МиБ (0–512, 0 отключает кеш)<input id="cacheMiB" type="number" min="0" max="512" required></label>
+<label class="choice"><input type="checkbox" id="snapshots">Рабочая область DSH с обновлениями символов (экспериментальный сбалансированный режим, нужен кеш)</label>
+<label class="choice"><input type="checkbox" id="guardWrites">Проверять версии файлов перед edit и write в рабочей области DSH</label>
+<p>Только для файлов текущей карты. При конфликте или недоступности проверки запись останавливается до повторного чтения. Команды bash не проверяются.</p>
+<label class="choice"><input type="checkbox" id="compactHistory">Сжимать старые результаты bash в DSH (экспериментальный сбалансированный режим)</label>
+<label class="choice"><input type="checkbox" id="reuseReads">Сжимать повторяющиеся строки read, результаты grep и исходники Atlas в DSH (экспериментальный сбалансированный режим)</label>
 <label>Цена за миллион входных токенов, USD<input id="rate" type="number" min="0" max="1000000" step="any" required></label>
 <label>Бюджет ответа MCP в токенах<input type="number" id="budget" min="64" max="32000" required></label><button id="prefs">Сохранить настройки</button><p>Диапазон от 64 до 32 000 токенов. Агент может задать бюджет для отдельного запроса. Для диагностики выполни atlas doctor.</p></div>
 <div id="graph" class="panel">
@@ -140,7 +156,7 @@ const strings={
  "Экономия контекста":"Context savings",
  "Все запросы":"All requests",
  "Проект":"Project",
- "История до начала учёта по проектам и запросы без проекта входят только в общий итог. «Сокращено» показывает разницу между полным и ограниченным ответом по токенизатору DeepSeek V3.2. Это не оценка стоимости сессии.": "Earlier history and requests without a project only appear in the overall total. Trimmed tokens are the difference between full and limited responses using the DeepSeek V3.2 tokenizer. This does not measure session costs.",
+ "Карточки показывают чистую экономию выдачи Atlas с начала детального учёта. Минус означает рост. Таблица включает всю историю и только положительные сокращения. Изменение стоимости сессии требует отдельного сравнения.": "Cards show net Atlas response savings since detailed tracking began. Negative values mean growth. The table covers all history and counts only positive reductions. Session costs require a separate comparison.",
  "Инструмент": "Tool",
  "Вызовы": "Calls",
  "Ошибки": "Errors",
@@ -160,6 +176,15 @@ const strings={
  "Кеш, МиБ (0–512, 0 отключает кеш)":"Cache, MiB (0–512, 0 disables caching)",
  "Цена за миллион входных токенов, USD":"USD per million input tokens",
  "Бюджет ответа MCP в токенах": "MCP response budget in tokens",
+ "Сжимать повторяющиеся строки read, результаты grep и исходники Atlas в DSH (экспериментальный сбалансированный режим)":"Compact repeated read lines, grep results and Atlas source in DSH (experimental Balanced mode)",
+ "Сессии DSH в выбранном проекте":"DSH sessions in the selected project",
+ "Сессия":"Session","База сравнения":"Baseline","Ставки модели в USD за миллион токенов":"Model rates in USD per million tokens",
+ "Вход без кеша":"Uncached input","Чтение кеша":"Cache reads","Запись кеша":"Cache writes","Выход модели":"Model output",
+ "До 128 последних групп сессий с запуска или сброса. Изменение равно выбранной сессии минус база. Сравнивайте одинаковые задачи. Объём истории и повторов суммируется по запросам с ответом модели.":"Up to 128 recent session groups since service start or reset. Change is selected minus baseline. Compare identical tasks. History and repeated bytes are counted across requests with a model reply.",
+ "Рабочая область DSH с обновлениями символов (экспериментальный сбалансированный режим, нужен кеш)":"DSH workspace with symbol updates (experimental Balanced mode, cache required)",
+ "Проверять версии файлов перед edit и write в рабочей области DSH":"Check file versions before edit and write in the DSH workspace",
+ "Только для файлов текущей карты. При конфликте или недоступности проверки запись останавливается до повторного чтения. Команды bash не проверяются.":"Only files in the current map are covered. Conflicts and unavailable checks stop the write. Read the file again before retrying. Bash is not covered.",
+ "Сжимать старые результаты bash в DSH (экспериментальный сбалансированный режим)":"Compact older bash results in DSH (experimental Balanced mode)",
  "Экспериментальный режим": "Experimental mode",
  "После сохранения Atlas автоматически упаковывает результаты MCP-поиска в таблицу, если она короче. Таблица меняет структуру JSON только без явного формата. В сбалансированном профиле также проверяются исходники, меняется приоритет индексации и локально учитываются токены DeepSeek из Harness. См. аналитику.": "Once saved, Atlas automatically returns MCP search results as a table when shorter. Tables change the JSON structure only without an explicit format. Balanced mode also checks source freshness, prioritizes indexing and counts DeepSeek usage from Harness locally. See Analytics.",
  "Сохранить настройки": "Save settings",
@@ -404,24 +429,48 @@ function renderModels(s,force){
  updateButton()
 }
 function savingTotals(metrics,root){
- let calls=0, tokens=0, saved=0
+ let calls=0, full=0, tokens=0, reuse=0, tables=0, legacy=0
  for(const tool of Object.values(metrics)){
   const v=root?tool.projects?.[root]:tool
   if(!v)continue
-  calls+=v.calls||0
-  tokens+=v.tokens||0
-  saved+=v.trimmed||0
+  calls+=v.measured_calls||0
+  legacy+=(v.calls||0)-(v.measured_calls||0)
+  full+=v.baseline_tokens||0
+  tokens+=v.result_tokens||0
+  reuse+=v.reuse_tokens||0
+  tables+=v.table_tokens||0
  }
- return {calls,tokens,saved,ratio:saved/(tokens+saved||1)}
+ const saved=full-tokens
+ return {calls,full,tokens,saved,reuse,tables,other:saved-reuse-tables,legacy,ratio:full?saved/full:null}
+}
+function guardTotals(guards={},root){
+ const records=root?[guards[root]].filter(Boolean):Object.values(guards)
+ const sum=k=>records.reduce((n,r)=>n+(r[k]??0),0)
+ return {matched:sum('matched'),conflicts:sum('conflicts'),expired:sum('expired')}
+}
+function codeModeTotals(metrics,root){
+ const stats=metrics.atlas_code
+ const x=root?stats?.projects?.[root]:stats
+ if(!x?.plans)return null
+ return {plans:x.plans,queries:x.queries,partial:x.partial,before:x.separate,after:x.packed,saved:x.separate-x.packed}
+}
+function routeRows(metrics,root){
+ const routes=metrics.get_task_context?.routing
+ const rows=[]
+ for(const [key,name] of [['mcp','MCP'],['explore','Explore'],['code','Code Mode']]){
+  const x=root?routes?.[key]?.projects?.[root]:routes?.[key]
+  if(x?.calls)rows.push([name,x.calls,x.tokens,Math.round(x.tokens/x.calls),Math.round(x.us/1000/x.calls),x.partial,x.errors,x.fallback])
+ }
+ return rows
 }
 function renderSavings(s){
  const select=$('savingRoot')
  const locale=en?'en':'ru'
  const fmt=n=>n.toLocaleString(locale)
  function draw(id,root){
-  const {calls,tokens,saved,ratio}=savingTotals(s.metrics,root)
-  const percent=ratio.toLocaleString(locale,{style:'percent',maximumFractionDigits:2})
-  const full=tokens+saved
+  const {calls,full,tokens,saved,reuse,tables,other,legacy,ratio}=savingTotals(s.metrics,root)
+  const percent=ratio===null?"—":ratio.toLocaleString(locale,{style:'percent',maximumFractionDigits:2})
+  const scale=Math.max(full,tokens)
   function bar(label,value){
    const row=el('div','')
    row.className='tokenRow'
@@ -431,32 +480,69 @@ function renderSavings(s){
    track.className='tokenTrack'
    track.setAttribute('aria-hidden','true')
    const fill=el('i','')
-   fill.style.width=(full?100*value/full:0)+'%'
+   fill.style.width=(scale?100*value/scale:0)+'%'
    track.append(fill)
    row.append(caption,track)
    return row
   }
-  $(id).replaceChildren(el('b',(en?'Saved · ':'Сэкономлено · ')+fmt(saved)+(en?' tokens':' ток.')+' ('+percent+')'),
+  const heading=el('b',calls?(en?'Net savings · ':'Чистая экономия · ')+fmt(saved)+(en?' tokens':' ток.')+' ('+percent+')':(en?'Waiting for calls':'Пока нет новых вызовов'))
+  if(saved<0)heading.style.color='#ffbd85'
+  const detail=(label,value)=>el('div',label+' · '+fmt(value)+(en?' tokens':' ток.'))
+  $(id).replaceChildren(heading,
    el('span',tr('Вызовы')+' · '+fmt(calls)),
-   bar(en?'Before trimming':'До сокращения',full),
-   bar(en?'Actually sent':'Передано фактически',tokens))
+   bar(en?'Before processing':'До обработки',full),
+   bar(en?'Atlas response':'Ответ Atlas',tokens),
+   detail(en?'Reuse and patches':'Повторы и патчи',reuse),
+   detail(en?'Table encoding':'Упаковка в таблицы',tables),
+   detail(en?'Budget, format and metadata':'Бюджет, формат и метаданные',other))
+  const routes=routeRows(s.metrics,root)
+  if(routes.length){
+   const wrap=el('div',''),table=el('table','')
+   wrap.style.overflowX='auto'
+   const titles=en?['Auto route','Calls','Tokens','Avg tok.','Avg ms','Limited','Errors','Fallbacks']:['Автовыбор','Вызовы','Токены','Ток./вызов','Ср. мс','Лимит','Ошибки','Возврат к MCP']
+   for(const [i,row] of [titles,...routes].entries()){
+    const tr=el('tr','')
+    for(const v of row)tr.append(el(i?'td':'th',typeof v==='number'?fmt(v):v))
+    table.append(tr)
+   }
+   wrap.append(table)
+   $(id).append(wrap,el('small',en?'Different tasks per route. Averages are not savings.':'Режимы получают разные задачи. Разница средних не показывает экономию.'))
+  }
+  const code=codeModeTotals(s.metrics,root)
+  if(code){
+   $(id).append(el('b','Code Mode · '+fmt(code.plans)+(en?' plans · ':' планов · ')+fmt(code.queries)+(en?' internal queries':' внутренних запросов')),
+    el('div',(en?'Excluded incomplete comparisons · ':'Исключено неполных сравнений · ')+fmt(code.partial)))
+   if(code.plans>code.partial)$(id).append(el('div',
+    (en?'Separate Balanced replies → final reply · ':'Отдельные ответы Balanced → итог · ')+fmt(code.before)+' → '+fmt(code.after)+
+    (en?' · estimated savings, tokens · ':' · оценка экономии, ток. · ')+fmt(code.saved)))
+  }
+  const context=s.metrics.get_task_context
+  const explore=root?context?.projects?.[root]:context
+  if(explore?.explore_calls)$(id).append(el('p','Explore · '+fmt(explore.explore_calls)+(en?' calls · ':' вызовов · ')+fmt(explore.explore_tokens)+(en?' tokens sent':' ток. выдано')))
+  const {matched,conflicts,expired}=guardTotals(s.performance?.experiment?.splits?.guards,root)
+  if(matched+conflicts+expired||s.settings.guard_writes){
+   $(id).append(el('p',(en?'File checks since start or reset':'Проверки файлов с запуска или сброса')+' · '+(en?'matched ':'совпало ')+fmt(matched)+' · '+(en?'conflicts ':'конфликтов ')+fmt(conflicts)+' · '+(en?'missing snapshots ':'нет версии ')+fmt(expired)))
+  }
+  if(legacy)$(id).append(el('p',(en?'Earlier calls excluded · ':'Ранние вызовы вне расчёта · ')+fmt(legacy)))
+
  }
  draw('globalSaving')
  $('projectCard').hidden=!s.roots.length
- if(!s.roots.length)return
+ if(!s.roots.length){$('runs').hidden=true;return}
  if(select.length!==s.roots.length||s.roots.some((r,i)=>select.options[i].value!==r)){
   const previous=select.value||$('projects').value
   select.replaceChildren(...s.roots.map(r=>new Option(r,r)))
   if(s.roots.includes(previous))select.value=previous
  }
  draw('projectSaving',select.value)
+ renderRuns(s)
 }
 $('savingRoot').onchange=()=>renderSavings(state)
 async function refresh(force=false){
  const s=await (await fetch('/status')).json();state=s
  $('proposal').hidden=!s.pending;$('proposed').textContent=s.pending||''
  renderPower()
- if(force){$('teamEnabled').checked=s.settings.team!==false;$('experimental').checked=s.settings.experimental===true;$('profile').value=s.settings.profile||'balanced';$('cacheMiB').value=s.settings.cache_mib??32;$('rate').value=s.settings.rate??0;profileNote();$('maxKiB').value=s.settings.max_kib||4096;$('exclude').value=s.settings.exclude||'';$('budget').value=s.settings.budget||2500}
+ if(force){$('compactHistory').checked=s.settings.compact_history===true;$('guardWrites').checked=s.settings.guard_writes===true;$('snapshots').checked=s.settings.snapshots===true;$('reuseReads').checked=s.settings.reuse_reads===true;$('teamEnabled').checked=s.settings.team!==false;$('experimental').checked=s.settings.experimental===true;$('profile').value=s.settings.profile||'balanced';$('cacheMiB').value=s.settings.cache_mib??32;$('rate').value=s.settings.rate??0;profileNote();$('maxKiB').value=s.settings.max_kib||4096;$('exclude').value=s.settings.exclude||'';$('budget').value=s.settings.budget||2500}
  renderModels(s,force)
  renderSummary(s)
  $('command').textContent=JSON.stringify({command:s.command,args:['mcp']},null,2)
@@ -489,6 +575,97 @@ $('add').onsubmit=e=>{e.preventDefault();change('add',{root:$('path').value.trim
 $('accept').onclick=()=>change('add',{root:state.pending})
 $('reject').onclick=()=>change('reject')
 $('save').onclick=()=>change('memory',{root:$('projects').value,text:$('memo').value,previous:original})
+function runCost(run,rates){
+ let cost=0
+ for(const key of ['input','read','write','output']){
+  if(!run[key])continue
+  const rate=rates[key]
+  if(rate==null||rate===''||!Number.isFinite(+rate)||+rate<0)return null
+  cost+=run[key]*rate
+ }
+ return cost/1e6
+}
+function renderRuns(s){
+ const root=$('savingRoot').value
+ const runs=(s.performance?.experiment?.runs??[]).filter(r=>r.root===root)
+ $('runs').hidden=!runs.length
+ if(!runs.length)return
+ const key=r=>JSON.stringify([r.tag,r.model,r.reuse,!!r.snapshots,!!r.guarded,!!r.history])
+ function choose(id,list,optional){
+  const select=$(id),previous=select.value
+  const options=list.map(r=>new Option(r.model+' · '+r.tag.slice(0,8)+' · '+(r.reuse?(en?'reuse':'повторы сжаты'):(en?'standard':'обычный'))+(r.snapshots?(en?' + workspace':' + карта'):'')+(r.guarded?(en?' + guard':' + проверка'):'')+(r.history?(en?' + history':' + история'):''),key(r)))
+  if(optional)options.unshift(new Option(en?'No comparison':'Без сравнения',''))
+  if(select.length!==options.length||options.some((o,i)=>o.value!==select.options[i].value)){
+   select.replaceChildren(...options)
+   if(options.some(o=>o.value===previous))select.value=previous
+  }
+  return list.find(r=>key(r)===select.value)
+ }
+ const current=choose('runCurrent',runs,false)
+ const base=choose('runBase',runs.filter(r=>r!==current&&r.model===current.model),true)
+ const rates={}
+ for(const input of document.querySelectorAll('#runRates input')){
+  const name='atlas.price.'+current.model+'.'+input.id
+  if(input.dataset.price!==name){
+   input.dataset.price=name
+   input.value=localStorage.getItem(name)??''
+  }
+  rates[input.id.slice(5)]=input.validity.valid?input.value:null
+ }
+ const table=$('runStats')
+ table.replaceChildren()
+ const fmt=n=>n.toLocaleString(en?'en':'ru',{maximumFractionDigits:6})
+ function row(label,value,unit=''){
+  const tr=el('tr',''),a=value(current),b=base?value(base):null
+  const format=n=>n===null?'—':fmt(n)+unit
+  tr.append(el('th',label),el('td',format(a)))
+  if(base)tr.append(el('td',format(b)),el('td',a===null||b===null?'—':format(a-b)))
+  table.append(tr)
+ }
+ const head=el('tr','')
+ for(const title of (en?['Metric','Selected','Baseline','Change']:['Показатель','Выбранная','База','Изменение']).slice(0,base?4:2))head.append(el('th',title))
+ table.append(head)
+ row(en?'Steps (model replies)':'Шаги (ответы модели)',r=>r.calls)
+ row(en?'Total input':'Вход всего',r=>r.input+r.read+r.write)
+ row(en?'Uncached input':'Вход без кеша',r=>r.input)
+ row(en?'Cache reads':'Чтение кеша',r=>r.read)
+ row(en?'Cache writes':'Запись кеша',r=>r.write)
+ row(en?'Output':'Выход',r=>r.output)
+ row(en?'Estimated cost':'Оценка стоимости',r=>runCost(r,rates),' USD')
+ row(en?'Observed time, s':'Наблюдаемое время, с',r=>r.elapsed_ms==null?null:r.elapsed_ms/1000)
+ row(en?'Compactions':'Компакции',r=>r.compactions??0)
+ row(en?'Atlas context hits':'Попадания контекста Atlas',r=>r.context_hits??0)
+ row(en?'Atlas tool calls':'Вызовы инструментов Atlas',r=>r.atlas_calls??0)
+ row(en?'Other tool calls':'Вызовы остальных инструментов',r=>r.other_calls??0)
+ row(en?'Test command runs':'Запуски тестов',r=>r.tests??0)
+ row(en?'Failed test command runs':'Неуспешные запуски тестов',r=>r.test_failures??0)
+ row(en?'Full maps every step, tokens':'Полные карты на каждом шаге, ток.',r=>r.snapshot_base??0)
+ row(en?'New map text, tokens':'Добавленный текст карт, ток.',r=>r.snapshot_tokens??0)
+ row(en?'Visible map text across requests, tokens':'Карты во входе за все запросы, ток.',r=>r.snapshot_visible??0)
+ row(en?'Ordinary hints on the same steps, tokens':'Обычные подсказки на тех же шагах, ток.',r=>r.snapshot_standard??0)
+ row('read',r=>r.reads)
+ row('grep',r=>r.greps)
+ row('bash',r=>r.bash)
+ if(current.history||base?.history){
+  row(en?'Older bash output before, bytes':'История bash до сжатия, байт',r=>r.history?r.history_before:null)
+  row(en?'Older bash output after, bytes':'История bash после сжатия, байт',r=>r.history?r.history_after:null)
+  row(en?'Removed from bash history, bytes':'Убрано из истории bash, байт',r=>r.history?r.history_before-r.history_after:null)
+  row(en?'Bash history reduction':'Сокращение истории bash',r=>r.history_before?100*(r.history_before-r.history_after)/r.history_before:null,'%')
+  row(en?'Shortened bash results':'Сокращено результатов bash',r=>r.history?r.history_results:null)
+  row(en?'Summarized Cargo runs':'Свёрнуто результатов Cargo',r=>r.history?r.history_suites:null)
+  row(en?'Repeated bash ranges':'Повторных диапазонов bash',r=>r.history?r.history_ranges:null)
+ }
+ row(en?'Shortened read, grep and Atlas results':'Сокращено результатов read, grep и Atlas',r=>r.duplicates)
+ row(en?'Repeated ranges':'Повторных диапазонов',r=>r.ranges??0)
+ row(en?'Repeated lines in read':'Повторных строк read',r=>r.reused_lines??0)
+ row(en?'Repeated Atlas sources':'Повторных исходников Atlas',r=>r.reused_symbols??0)
+ row(en?'Removed from read, grep and Atlas, bytes':'Убрано из read, grep и Atlas, байт',r=>r.bytes)
+}
+for(const input of document.querySelectorAll('#runRates input'))input.oninput=()=>{
+ if(input.validity.valid)localStorage.setItem(input.dataset.price,input.value)
+ renderRuns(state)
+}
+$('runBase').onchange=$('runCurrent').onchange=()=>renderRuns(state)
 function renderExperiment(s){
  const enabled=s.settings.experimental===true
  const active=enabled && (s.settings.profile||'balanced')==='balanced'
@@ -506,15 +683,21 @@ function renderExperiment(s){
    el('p',u.calls?(en?`Replies · ${u.calls} · Input · ${total} · Cache reads · ${u.read} (${hit}) · Output · ${u.output}`:`Ответов · ${u.calls} · Вход · ${total} · Из кеша · ${u.read} (${hit}) · Выход · ${u.output}`):(en?'No usage received from Harness.':'Данные о расходе из Harness пока не поступали.')),
    el('small',en?'Reported for connected projects only. Includes the full request, not just Atlas.':'Данные по подключённым проектам включают весь запрос, в том числе контекст Atlas.'))
  }
- box.append(el('h4',en?'MCP search since reset':'Поиск MCP с момента сброса'))
+ box.append(el('h4',en?'MCP table packing since reset':'Табличная упаковка MCP с момента сброса'))
  let before=0,after=0,calls=0,changed=0,us=0
- for(const name of ['search_code','semantic_search']){
+ const details=el('table',''),head=el('tr','')
+ for(const title of (en?['Tool','Packed / checked','Before','Sent','Saved, tokens']:['Инструмент','Сжато / проверено','До','Передано','Сэкономлено, ток.']))head.append(el('th',title))
+ details.append(head)
+ for(const name of ['search_code','semantic_search','get_impact','trace_flow','find_tests','api_links','get_architecture']){
   const m=s.metrics[name]?.experiment
   if(!m)continue
   before+=m.before;after+=m.after;calls+=m.calls;changed+=m.changed;us+=m.us
+  const row=el('tr','')
+  for(const field of [name,m.changed+' / '+m.calls,m.before,m.after,m.before-m.after])row.append(el('td',field))
+  details.append(row)
  }
  if(!calls){
-  box.append(el('p',en?'No comparisons yet. Run search_code or semantic_search without format.':'Сравнений пока нет. Нужен вызов search_code или semantic_search без format.'))
+  box.append(el('p',en?'No comparisons yet. Try format=table for graph tools.':'Сравнений пока нет. Для графа доступен format=table.'))
   return
  }
  const saved=before-after
@@ -523,7 +706,8 @@ function renderExperiment(s){
   el('strong',(en?'Baseline → sent · ':'Обычный ответ → отправлено · ')+before+' → '+after+(en?' tokens':' токенов')),
   el('p',(en?'Additional savings · ':'Дополнительная экономия · ')+saved+' ('+percent+')'),
   el('p',(en?'Mean packing and comparison time · ':'Среднее время упаковки и сравнения · ')+(us/calls/1000).toFixed(3)+(en?' ms':' мс')),
-  el('small',en?'Same search results, counted locally with DeepSeek V3.2. Included in overall savings. API billing may differ.':'Одни и те же результаты поиска, локальный подсчёт DeepSeek V3.2. Уже входит в общую экономию. Расход API может отличаться.'))
+  details,
+  el('small',en?'Same records, counted locally with DeepSeek V3.2. Included in overall savings. API billing may differ.':'Одни и те же записи, локальный подсчёт DeepSeek V3.2. Уже входит в общую экономию. Расход API может отличаться.'))
 }
 const teamWords={
  analyst:['Бизнес-аналитик','Business analyst'],architect:['Архитектор','Architect'],developer:['Разработчик','Developer'],qa:['Тестировщик','QA'],reviewer:['Ревьюер','Reviewer'],
@@ -632,6 +816,15 @@ function renderPerformance(s){
  const v=p.cache[key],n=v.hits+v.misses
  card(labels[i],(n?(100*v.hits/n).toFixed(1)+'%':'—')+' · '+mib(v.bytes))
  })
+ const splits=p.experiment?.splits
+ if(splits){
+  card(en?'Visible maps / ordinary hints, cumulative tokens':'Видимые карты / обычные подсказки, всего токенов',splits.visible+' / '+splits.standard)
+  card(en?'Active workspaces':'Активные рабочие области',String(splits.active))
+  card(en?'Full maps / updates / unchanged':'Полные карты / обновления / без изменений',[splits.full,splits.deltas,splits.repeats].join(' / '))
+  card(en?'Map tokens · new / full each step':'Токены карт · добавлено / полные на каждом шаге',splits.tokens+' / '+splits.baseline)
+ }
+ const maps=p.cache.maps
+ if(maps)card(en?'Symbol maps · hits / lookups':'Карты символов · попадания / запросы',maps.hits+' / '+(maps.hits+maps.misses)+' · '+mib(maps.bytes))
  if(p.sessions){
   card(en?'Unchanged snippets':'Повторы кода',String(p.sessions.unchanged))
   card(en?'Source patches':'Ответы с изменениями',String(p.sessions.patches))
@@ -644,9 +837,9 @@ function renderPerformance(s){
  card(en?'Background inference':'Фоновый расчёт',p.index_calls+' × · '+p.index_ms+' ms')
  renderExperiment(s)
  const saved=savingTotals(s.metrics).saved
- $('estimate').textContent=(en?'Cache hit rates and p95 (last 256 calls per tool) are session metrics. ':'Попадания в кеш и p95 (последние 256 вызовов инструмента) относятся к текущему запуску. ')+(s.settings.rate?(en?'Estimated input savings at current price ':'Оценка экономии входных токенов по текущей цене ')+ '$'+(saved*s.settings.rate/1e6).toFixed(4):(en?'Set an input price in Settings for a cost estimate.':'Для оценки экономии в долларах укажи цену в настройках.'))
+ $('estimate').textContent=(en?'Cache hit rates and p95 (last 256 calls per tool) are session metrics. ':'Попадания в кеш и p95 (последние 256 вызовов инструмента) относятся к текущему запуску. ')+(s.settings.rate?(en?'Net response savings at a flat input rate, excluding cache ':'Эквивалент чистой экономии выдачи по единой ставке без кеша ')+ '$'+(saved*s.settings.rate/1e6).toFixed(4):(en?'Set an input price in Settings for a cost estimate.':'Для оценки экономии в долларах укажи цену в настройках.'))
 }
-$('prefs').onclick=()=>{if($('cacheMiB').reportValidity()&&$('rate').reportValidity()&&$('budget').reportValidity()&&$('maxKiB').reportValidity())change('settings',{team:$('teamEnabled').checked,experimental:$('experimental').checked,profile:$('profile').value,cache_mib:+$('cacheMiB').value,rate:+$('rate').value,max_kib:+$('maxKiB').value,exclude:$('exclude').value,budget:+$('budget').value,model:state.model})}
+$('prefs').onclick=()=>{if($('cacheMiB').reportValidity()&&$('rate').reportValidity()&&$('budget').reportValidity()&&$('maxKiB').reportValidity())change('settings',{compact_history:$('compactHistory').checked,guard_writes:$('guardWrites').checked,snapshots:$('snapshots').checked,reuse_reads:$('reuseReads').checked,team:$('teamEnabled').checked,experimental:$('experimental').checked,profile:$('profile').value,cache_mib:+$('cacheMiB').value,rate:+$('rate').value,max_kib:+$('maxKiB').value,exclude:$('exclude').value,budget:+$('budget').value,model:state.model})}
 $('modelSave').onclick=async()=>{
  const model=chosen().id;switching=true;updateButton()
  try{await change('settings',{exclude:state.settings.exclude||'',budget:state.settings.budget||3000,model})}

@@ -31,14 +31,17 @@ pub(crate) fn usage(app: &mut App, p: &Value) -> Option<()> {
         return None;
     }
     let n = |key: &str| p[key].as_u64().filter(|v| *v <= 100_000_000);
-    let sample = [1, n("input")?, n("output")?, n("read")?, n("write")?];
-    for (total, delta) in app.experiment.usage.iter_mut().zip(sample) {
-        *total = total.saturating_add(delta);
-    }
+    let sample = if p["observe"] == true {
+        // An operation-only update must not count as another model reply.
+        [0, 0, 0, 0, 0]
+    } else {
+        [1, n("input")?, n("output")?, n("read")?, n("write")?]
+    };
+    app.experiment.sample(root, p, sample);
     Some(())
 }
 
-fn note(result: &Value) -> Option<String> {
+pub(crate) fn note(result: &Value) -> Option<String> {
     let first = result.get("primary")?;
     let mut refs = vec![];
     let mut text = String::new();
@@ -76,8 +79,18 @@ pub fn lookup(app: &mut App, p: &Value) -> Option<String> {
     }
     let params =
         json!({"root":root,"q":q.chars().take(2000).collect::<String>(),"references_only":true});
-    let result = app.query(&params, "get_task_context");
-    let text = result.as_ref().ok().and_then(note);
+    let mut build = || app.query(&params, "get_task_context").map(|v| note(&v));
+    let result = if let Some(tag) = p["tag"]
+        .as_str()
+        .filter(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        && crate::experiment::enabled(&crate::control::settings())
+    {
+        crate::performance::context_map(&root, tag, params["q"].as_str()?, build)
+    } else {
+        build()
+    };
+    let error = result.is_err();
+    let text = result.ok().flatten();
     let tokens = text
         .as_deref()
         .map_or(0, |s| crate::model::count(&app.tok, s));
@@ -86,7 +99,7 @@ pub fn lookup(app: &mut App, p: &Value) -> Option<String> {
         "get_task_context",
         Some(&root),
         start,
-        result.is_err(),
+        error,
         tokens,
         tokens,
     );

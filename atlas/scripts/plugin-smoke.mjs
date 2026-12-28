@@ -21,7 +21,7 @@ writeFileSync(join(repo,'sample.ts'),'function atlasExample(){return 42}\nfuncti
 if(process.argv[3])cpSync(resolve(process.argv[3]),join(home,'models'),{recursive:true})
 execFileSync('tar',['xf',resolve(process.argv[2]),'-C',tmp])
 const plugin=await import(pathToFileURL(join(tmp,'package/index.mjs')))
-let dispose,skill,entry,preStep,onEvent,activations=0
+let dispose,skill,entry,preStep,execute,onEvent,activations=0
 try{
  plugin.apply({
   get:key=>key==='subagents'?{rootOf:a=>a,startActivation:async spec=>{
@@ -30,7 +30,7 @@ try{
     assert.match(spec.prompt[0].text,/Identify (?:missing requirements|affected interfaces)/)
    return {childId:'child',result:Promise.resolve({stopReason:'completed',output:[{type:'text',text:'independent findings'}]}),dispose:async()=>{}}
   }}:undefined,
-  on:(n,fn)=>{if(n==='session/event')onEvent=fn;if(n==='dispose')dispose=fn;if(n==='agent/pre-step')preStep=fn},workingDirectory:{get:()=>repo},
+  on:(n,fn)=>{if(n==='tools/execute')execute=fn;if(n==='session/event')onEvent=fn;if(n==='dispose')dispose=fn;if(n==='agent/pre-step')preStep=fn},workingDirectory:{get:()=>repo},
   skills:{register:s=>{skill=s;return ()=>{skill=null}}},
   mcpManager:{register:(name,s)=>{assert.equal(name,'atlas');entry=s;return ()=>{entry=null}}}
  })
@@ -60,10 +60,10 @@ try{
  assert.equal(empty.messages.length,0)
  const origin='http://127.0.0.1:'+port
  const status=async()=>await (await fetch(origin+'/status')).json()
- const save=async experimental=>{
+ const save=async (experimental,reuse_reads,snapshots,guard_writes,compact_history)=>{
   const response=await fetch(origin+'/manage',{method:'POST',
    headers:{Origin:origin,'X-Atlas':'manage','Content-Type':'application/json'},
-   body:JSON.stringify({op:'settings',model:'e5',profile:'balanced',experimental})})
+   body:JSON.stringify({op:'settings',model:'e5',profile:'balanced',experimental,reuse_reads,snapshots,guard_writes,compact_history})})
   assert.deepEqual(await response.json(),{ok:true})
  }
  const root=(await status()).ready[0]
@@ -73,11 +73,41 @@ try{
   const reply=JSON.parse(execFileSync(entry.command,entry.args,{input,encoding:'utf8'}))
   return JSON.parse(reply.result.content[0].text)
  }
+ const prompt=text=>[{role:'user',id:'local-edit',source:{kind:'user'},content:[{type:'text',text}]}]
+ // Isolate retrieval from top-level task creation, covered by routePrompt below.
+ const localRequest={...request,agent:{session:{id:'local-child',header:{parentSessionId:'local-smoke',parentSession:'local-smoke'}}}}
+ const autoStep=text=>preStep(localRequest,async()=>({kind:'accept',messages:prompt(text)}))
  const original=lookup()
  assert.ok(Array.isArray(original) && original.length>=4)
  await save(true)
  await save(undefined)
  assert.equal((await status()).settings.experimental,true)
+ const beforeLocal=(await status()).metrics.get_task_context.calls
+ for(const text of ['Fix the label in sample.ts','Исправь опечатку в sample.ts','Update sample.ts']){
+  assert.equal((await autoStep(text)).messages.length,1)
+ }
+ assert.equal((await status()).metrics.get_task_context.calls,beforeLocal)
+ for(const text of ['Fix callers of atlasExample in sample.ts','Исправь зависимости в sample.ts','Fix sample.ts and revision.ts']){
+  assert.ok((await autoStep(text)).messages.length>1)
+ }
+ const visibleHint=await autoStep('Where is atlasExample defined?')
+ const repeatHint=messages=>preStep(localRequest,async()=>({kind:'accept',messages}))
+ assert.match(visibleHint.messages.at(-1).content[0].text,/Atlas local matches /)
+ const hintCalls=async()=>(await status()).metrics.get_task_context.calls
+ const lookups=await hintCalls()
+ await repeatHint(structuredClone(visibleHint.messages))
+ await repeatHint([...visibleHint.messages,{role:'tool',name:'read',source:{kind:'tool'},content:[]}])
+ assert.equal(await hintCalls(),lookups)
+ await repeatHint([...visibleHint.messages,{role:'tool',name:'edit',source:{kind:'tool'},content:[]}])
+ assert.equal(await hintCalls(),lookups+1)
+ await autoStep('Where is atlasExample defined?')
+ await autoStep('Where is atlasExample defined?')
+ assert.equal(await hintCalls(),lookups+3)
+ const partialHint=await autoStep('Where is atlasExample defined?')
+ partialHint.messages.at(-1).content[0].text='truncated'
+ const restoredHint=await repeatHint(partialHint.messages)
+ assert.match(restoredHint.messages.at(-1).content[0].text,/Atlas local matches /)
+ assert.equal(await hintCalls(),lookups+5)
  const {columns,rows}=lookup()
  assert.deepEqual(rows.map(row=>Object.fromEntries(columns.map((k,i)=>[k,row[i]]))),original)
  const stats=(await status()).metrics.search_code.experiment
@@ -91,12 +121,114 @@ try{
  onEvent(request.agent.session,{...message,data:{...message.data,message:{source:{kind:'model',model:'other'}}}})
  for(let i=0;i<50 && !(await status()).performance.experiment.usage.calls;i++)await delay(30)
  assert.deepEqual((await status()).performance.experiment.usage,{calls:1,input:300,output:20,read:700,write:0})
- await save(false)
+ const firstRun=(await status()).performance.experiment.runs[0]
+ assert.equal(firstRun.root,root)
+ assert.equal(firstRun.reuse,false)
+ assert.equal(firstRun.calls,1)
+ assert.match(firstRun.tag,/^[a-f0-9]{16}$/)
+ const pair=(id,text)=>[
+  {role:'assistant',content:[{type:'tool-call',name:'read',arguments:'{"path":"sample.ts"}',id}]},
+  {role:'tool',source:{kind:'tool',callId:id},toolCallId:id,content:[{type:'text',text}]}
+ ]
+ const source='long file '.repeat(120)
+ const repeated=[...pair('a',source),...pair('b',source)]
+ const prepare=messages=>preStep(request,async()=>({kind:'accept',messages}))
+ assert.equal((await prepare(repeated)).messages,repeated)
+ await save(true,true)
+ assert.equal((await prepare(repeated.slice(2))).messages[1].content[0].text,source)
+ const range=(id,start,end)=>pair(id,'<path>/project/sample.ts</path>\n<type>file</type>\n<content>\n'+Array.from({length:end-start+1},(_,i)=>(start+i)+': '+'x'.repeat(65)).join('\n')+'\n\n(End of file - total '+end+' lines)\n</content>')
+ const compact=await prepare([...repeated,...range('r1',1,20),...range('r2',11,25)])
+ assert.match(compact.messages[3].content[0].text,/visible tool result a/)
+ assert.equal(repeated[3].content[0].text,source)
+ onEvent(request.agent.session,{...message,data:{...message.data,message:{...message.data.message,content:repeated[0].content}}})
+ for(let i=0;i<50 && (await status()).performance.experiment.runs.length<2;i++)await delay(30)
+ const secondRun=(await status()).performance.experiment.runs[0]
+ assert.equal(secondRun.reuse,true)
+ assert.equal(secondRun.tag,firstRun.tag)
+ assert.equal(secondRun.duplicates,2)
+ assert.equal(secondRun.ranges,1)
+ assert.equal(secondRun.reused_lines,10)
+ assert.match(compact.messages[7].content[0].text,/lines 11-20 identical to visible read r1/)
+ assert.match(compact.messages[7].content[0].text,/21: x/)
+ assert.equal(secondRun.reads,1)
+ assert.equal(secondRun.bytes,Buffer.byteLength(source)-Buffer.byteLength(compact.messages[3].content[0].text)+Buffer.byteLength(range("r2",11,25)[1].content[0].text)-Buffer.byteLength(compact.messages[7].content[0].text))
+ await save(false,false)
  onEvent(request.agent.session,{...message})
  await delay(80)
- assert.equal((await status()).performance.experiment.usage.calls,1)
+ assert.equal((await status()).performance.experiment.usage.calls,2)
  assert.deepEqual(lookup(),original)
  assert.deepEqual((await status()).metrics.search_code.experiment,stats)
+ // Pilot operation counters cover time, compactions, Atlas use and test outcomes.
+ await save(true,true)
+ const opsSession={id:'pilot-ops',header:{}}
+ const opEvent=(type,data,time)=>({type,time,data})
+ onEvent(opsSession,opEvent('step/start',{turn:1,step:1},1000))
+ onEvent(opsSession,opEvent('tool/call',{turn:1,step:1,callId:'t1',name:'bash',arguments:JSON.stringify({command:'cargo test -q'})},1100))
+ onEvent(opsSession,opEvent('tool/result',{turn:1,step:1,message:{toolCallId:'t1',source:{kind:'tool',callId:'t1'},isError:false,content:[{type:'text',text:'ok'}]}},1200))
+ onEvent(opsSession,opEvent('tool/call',{turn:1,step:1,callId:'t2',name:'bash',arguments:JSON.stringify({command:'python -m pytest -q'})},1250))
+ onEvent(opsSession,opEvent('tool/result',{turn:1,step:1,message:{toolCallId:'t2',source:{kind:'tool',callId:'t2'},isError:true,content:[{type:'text',text:'failed'}]},error:{name:'Bash',code:'NONZERO'}},1300))
+ onEvent(opsSession,opEvent('compaction/end',{compactionId:'c1',turn:null},1400))
+ onEvent(opsSession,opEvent('compaction/prune',{shadowedRange:{start:1,end:2},shadowedSeqs:[1,2],shadowedTokenCount:50},1450))
+ onEvent(opsSession,{type:'assistant/message',time:2000,data:{
+  message:{source:{kind:'model',model:'deepseek-flash'},content:[
+   {type:'tool-call',name:'mcp__atlas__get_task_context',arguments:'{}',id:'atlas-call'},
+   {type:'tool-call',name:'read',arguments:'{}',id:'read-call'}
+  ]},
+  usage:{inputTokens:100,outputTokens:10,cacheReadTokens:20}}})
+ const opRun=async()=>{
+  for(let i=0;i<50;i++){
+   const found=(await status()).performance.experiment.runs.find(r=>r.atlas_calls===1)
+   if(found)return found
+   await delay(30)
+  }
+ }
+ const firstOps=await opRun()
+ assert.equal(firstOps.calls,1)
+ assert.equal(firstOps.input,100)
+ assert.equal(firstOps.elapsed_ms,1000)
+ assert.equal(firstOps.compactions,2)
+ assert.equal(firstOps.tests,2)
+ assert.equal(firstOps.test_failures,1)
+ assert.equal(firstOps.atlas_calls,1)
+ assert.equal(firstOps.other_calls,1)
+ assert.equal(firstOps.reads,1)
+ onEvent(opsSession,opEvent('compaction/end',{compactionId:'c2',turn:null},3000))
+ for(let i=0;i<50;i++){
+  if((await opRun())?.compactions===3)break
+  await delay(30)
+ }
+ const observed=(await opRun())
+ assert.equal(observed.calls,1)
+ assert.equal(observed.input,100)
+ assert.equal(observed.elapsed_ms,2000)
+ const bashOutput='running 2 tests\n..\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s\n'
+ const historyPair=pair('test-result',bashOutput)
+ historyPair[0].content[0]={type:'tool-call',name:'bash',arguments:JSON.stringify({command:'cargo test -q'}),id:'test-result'}
+ const oldBash=[...historyPair,{role:'assistant',content:[]}]
+ await save(true,false,false,false,true)
+ assert.equal((await prepare(historyPair)).messages,historyPair)
+ const reduced=(await prepare(oldBash)).messages[1].content[0].text
+ assert.match(reduced,/Cargo 1: 2 passed/)
+ assert.equal(oldBash[1].content[0].text,bashOutput)
+ onEvent(request.agent.session,{...message})
+ for(let i=0;i<50&&!(await status()).performance.experiment.runs[0]?.history;i++)await delay(30)
+ const historyUsage=(await status()).performance.experiment.runs[0]
+ assert.equal(historyUsage.history,true)
+ assert.equal(historyUsage.history_before,Buffer.byteLength(bashOutput))
+ assert.equal(historyUsage.history_after,Buffer.byteLength(reduced))
+ assert.equal(historyUsage.history_suites,1)
+ onEvent(request.agent.session,opEvent('compaction/end',{compactionId:'after-history'},Date.now()))
+ for(let i=0;i<50;i++){
+  if((await status()).performance.experiment.runs[0].compactions>historyUsage.compactions)break
+  await delay(30)
+ }
+ const afterHistory=(await status()).performance.experiment.runs[0]
+ assert.equal(afterHistory.compactions,historyUsage.compactions+1)
+ for(const field of ['calls','history_before','history_after','history_suites','history_results','bytes','context_hits']){
+  assert.equal(afterHistory[field],historyUsage[field],field)
+ }
+ await save(true,false,false,false,false)
+ assert.equal((await prepare(oldBash)).messages,oldBash)
  await save(true)
  function readSymbol(extra={}){
   const input=JSON.stringify({id:3,jsonrpc:'2.0',method:'tools/call',
@@ -105,14 +237,92 @@ try{
   assert.equal(reply.result.isError,false,reply.result.content[0].text)
   return JSON.parse(reply.result.content[0].text)
  }
+ for(let i=0;i<6;i++)await preStep(request,next)
+ assert.ok((await status()).performance.cache.maps.hits>0)
+ await save(true,false,true,true)
+ const workspaceQuery=[{role:'user',id:'map-user',source:{kind:'user'},content:[{type:'text',text:'Where is revisionExample defined?'}]}]
+ const snapshot=await prepare(workspaceQuery)
+ const mapText=snapshot.messages.at(-1).content[0].text
+ assert.match(mapText,/^Atlas snapshot /)
+ assert.match(mapText,/revisionExample/)
+ assert.doesNotMatch(mapText,/work\(9\)|return 42/)
+ assert.equal(snapshot.messages.length,2)
+ let steady=snapshot
+ for(let i=0;i<14;i++){
+  steady=await prepare(steady.messages)
+  assert.equal(steady.messages.length,2)
+  assert.equal(steady.messages[1].id,snapshot.messages[1].id)
+ }
+ const measurements=(await status()).performance.experiment.splits
+ assert.equal(measurements.full,1)
+ assert.equal(measurements.repeats,14)
+ assert.ok(measurements.tokens<=640)
+ assert.equal(measurements.baseline,15*measurements.tokens)
+ assert.equal(measurements.visible,measurements.baseline)
+ assert.ok(measurements.standard>0)
+ console.log('15-step workspace sample',measurements)
+ const rebuilt=await prepare(workspaceQuery)
+ assert.equal(rebuilt.messages[1].content[0].text,mapText)
+ assert.notEqual(rebuilt.messages[1].id,snapshot.messages[1].id)
+ const altered=structuredClone(rebuilt.messages)
+ altered[1].content[0].text='truncated'
+ const restored=await prepare(altered)
+ assert.equal(restored.messages.length,2)
+ assert.equal(restored.messages[1].content[0].text,mapText)
+ const edit={...request,name:'edit',arguments:{file_path:'revision.ts',old_string:'work(3)',new_string:'work(30)'}}
+ const write={...request,name:'write',arguments:{file_path:join(repo,'revision.ts'),content:'must not be written'}}
+ const pass=async()=>({isError:false,value:'native',content:[]})
+ const forbidden=async()=>assert.fail('stale operation reached dispatch')
+ assert.equal((await execute(edit,pass)).value,'native')
+ assert.equal((await execute({...edit,host:{id:'remote'}},pass)).value,'native')
+ assert.equal((await execute({...edit,name:'bash'},pass)).value,'native')
+ assert.equal((await execute({...edit,arguments:{file_path:'new.ts'}},pass)).value,'native')
  const first=readSymbol()
  assert.equal(first.source,demo)
  const prefix='function inserted(){}\n'
  writeFileSync(join(repo,'revision.ts'),prefix+demo)
+ const blocked=await execute(write,forbidden)
+ assert.equal(blocked.error.info.code,'stale_file')
+ assert.equal((await execute(edit,forbidden)).error.info.code,'stale_file')
+ assert.equal(readFileSync(join(repo,'revision.ts'),'utf8'),prefix+demo)
  const moved=readSymbol({known_revision:first.revision})
  assert.equal(moved.unchanged,true)
  assert.notEqual(moved.symbol.id,first.symbol.id)
  assert.equal(moved.symbol.line,2)
+ const refreshed=await prepare(restored.messages)
+ const latestMap=refreshed.messages.at(-1).content[0].text
+ assert.notEqual(latestMap,mapText)
+ assert.match(latestMap,/revisionExample/)
+ assert.ok(latestMap.includes(String(moved.symbol.id)))
+ onEvent(request.agent.session,{...message})
+ for(let i=0;i<50&&!(await status()).performance.experiment.runs[0]?.snapshots;i++)await delay(30)
+ const withMap=(await status()).performance.experiment.runs[0]
+ assert.equal(withMap.snapshots,true)
+ assert.equal(withMap.guarded,true)
+ assert.ok(withMap.context_hits>=1)
+ assert.equal((await execute(write,pass)).value,'native')
+ const beforeParallel=(await status()).performance.experiment.splits.guards[root]
+ assert.deepEqual(beforeParallel,{matched:2,conflicts:2,expired:0})
+ let dispatched=0
+ const competing=async()=>{
+  dispatched++
+  await delay(50)
+  writeFileSync(join(repo,'revision.ts'),prefix+demo+'\n// changed')
+  return pass()
+ }
+ const results=await Promise.all([execute(edit,competing),execute(write,competing)])
+ assert.equal(dispatched,1)
+ assert.equal(results.filter(r=>r.error?.info?.code==='stale_file').length,1)
+ writeFileSync(join(repo,'revision.ts'),prefix+demo)
+ assert.ok(withMap.snapshot_visible>=withMap.snapshot_tokens&&withMap.snapshot_standard>0)
+ assert.ok(withMap.snapshot_tokens>0&&withMap.snapshot_tokens<=withMap.snapshot_base)
+ const guardedLocal=await autoStep('Fix revisionExample in revision.ts')
+ assert.match(guardedLocal.messages.at(-1).content[0].text,/^Atlas snapshot /)
+ await save(true,false,false,false)
+ assert.equal((await execute(write,pass)).value,'native')
+ const fallback=await prepare(refreshed.messages)
+ assert.equal(fallback.messages.length,2)
+ assert.match(fallback.messages[1].content[0].text,/^Atlas local matches /)
  assert.equal((await status()).performance.sessions.relocated,1)
  assert.equal(readSymbol({known_revision:first.revision,session_id:'two'}).source,demo)
  const updated=demo.replace('work(9)','work(900)')
@@ -126,6 +336,92 @@ try{
   assert.equal(reply.result.isError,false,reply.result.content[0].text)
   return JSON.parse(reply.result.content[0].text)
  }
+ const callers=Array.from({length:6},(_,i)=>'function entryPoint'+i+'(){historyTarget()}').join('\n')
+ writeFileSync(join(repo,'flow.ts'),'function historyTarget(){}\n'+callers+'\nfunction sibling(){}\nfunction hiddenCaller(){sibling()}')
+ const impact=format=>tool('get_impact',{root,q:'historyTarget',format,token_budget:3000})
+ for(let i=0;i<60;i++){
+  if(impact('balanced').links?.length>=6)break
+  await delay(80)
+ }
+ const plain=impact('balanced')
+ await save(true,false,true,true)
+ for(let i=0;i<80&&(await status()).performance.pending;i++)await delay(100)
+ assert.equal((await status()).performance.pending,0)
+ await delay(350)
+ const focus=await prepare([{...workspaceQuery[0],id:'flow',content:[{type:'text',text:'Where is historyTarget defined?'}]}])
+ assert.doesNotMatch(focus.messages.at(-1).content[0].text,/caller flow.ts:\d+ hiddenCaller/)
+ const flowEdit={...edit,arguments:{...edit.arguments,file_path:'flow.ts'}}
+ await execute(flowEdit,async()=>({isError:true}))
+ const failed=await prepare(focus.messages)
+ assert.equal(failed.messages.at(-1).id,focus.messages.at(-1).id)
+ await execute(flowEdit,pass)
+ const prefetched=await prepare(failed.messages)
+ assert.match(prefetched.messages.at(-1).content[0].text,/caller flow.ts:\d+ hiddenCaller/)
+ const flowRepeat=await prepare(prefetched.messages)
+ assert.equal(flowRepeat.messages.at(-1).id,prefetched.messages.at(-1).id)
+ await save(true,false,false,false)
+ const table=impact('table')
+ assert.ok(plain.links.length>=6)
+ assert.equal(table.links.rows.length,plain.links.length)
+ const restoredEdges=table.links.rows.map(row=>{
+  const edge={node:{}}
+  table.links.columns.forEach((key,i)=>{
+   if(key.startsWith('node.'))edge.node[key.slice(5)]=row[i]
+   else edge[key]=row[i]
+  })
+  return edge
+ })
+ assert.deepEqual(restoredEdges,plain.links)
+ const graphStats=(await status()).metrics.get_impact.experiment
+ assert.ok(graphStats.before>graphStats.after)
+ console.log('Impact sample',graphStats.before,graphStats.after)
+ const codeListed=()=>JSON.parse(execFileSync(entry.command,entry.args,{input:JSON.stringify({id:9,jsonrpc:'2.0',method:'tools/list'})+'\n',encoding:'utf8'})).result.tools.some(t=>t.name==='atlas_code')
+ assert.ok(codeListed())
+ const pipeline={q:'historyTarget',steps:['callers','callees'],token_budget:3000}
+ const packed=tool('atlas_code',pipeline)
+ const ptcStats=(await status()).metrics.atlas_code.projects[root]
+ assert.equal(ptcStats.queries,8)
+ assert.equal(ptcStats.partial,0)
+ const separate=[tool('search_code',{q:pipeline.q,format:'balanced',token_budget:3000}),tool('get_impact',{id:packed.seed,depth:1})]
+ const expected=[]
+ for(const link of separate[1].links){
+  const flow=tool('trace_flow',{id:link.node.id,depth:1})
+  separate.push(flow)
+  for(const {node,type,via,depth} of flow.links)expected.push([node.id,node.name,node.file,node.line,type,via,depth])
+ }
+ assert.deepEqual([...packed.rows].sort(),expected.sort())
+ assert.ok(expected.length>=6)
+ const tokensOf=v=>tool('count_tokens',{text:JSON.stringify(v)}).tokens
+ assert.equal(ptcStats.separate,separate.reduce((n,v)=>n+tokensOf(v),0))
+ assert.equal(ptcStats.packed,tokensOf(packed))
+ assert.ok(ptcStats.separate>ptcStats.packed)
+ console.log('Code Mode sample',ptcStats.queries,ptcStats.separate,ptcStats.packed)
+ assert.equal(tool('atlas_code',{id:packed.seed,steps:['callers'],token_budget:64}).truncated,true)
+ const partial=(await status()).metrics.atlas_code.projects[root]
+ assert.equal(partial.partial,1)
+ assert.equal(partial.separate,ptcStats.separate)
+ assert.equal(partial.packed,ptcStats.packed)
+ assert.throws(()=>tool('atlas_code',{...pipeline,steps:['remember_decision']}),/Unknown graph operation/)
+ assert.throws(()=>tool('atlas_code',{...pipeline,id:packed.seed}),/Specify either/)
+ const autoContext=args=>tool('get_task_context',{token_budget:3000,...args})
+ const autoRows=autoContext({q:'Кто вызывает historyTarget?'})
+ assert.equal(autoRows.rows.length,6)
+ const autoExplore=autoContext({id:packed.seed,q:'refactor historyTarget'})
+ assert.equal(autoExplore.callers.length,6)
+ assert.ok(autoExplore.source.includes('historyTarget'))
+ assert.ok(autoContext({id:packed.seed}).source.includes('historyTarget'))
+ assert.ok(autoContext({q:'who calls historyTarget',explore:false}).rows===undefined)
+ autoContext({q:'who calls nonexistentSymbol'})
+ const routes=(await status()).metrics.get_task_context.routing
+ assert.equal(routes.code.projects[root].calls,1)
+ assert.equal(routes.explore.projects[root].calls,1)
+ assert.equal(routes.mcp.projects[root].fallback,1)
+ assert.equal(routes.code.tokens,tokensOf(autoRows))
+ await save(false)
+ assert.equal(autoContext({q:'who calls historyTarget'}).rows,undefined)
+ assert.equal(codeListed(),false)
+ assert.throws(()=>tool('atlas_code',pipeline),/Enable Experimental/)
+ await save(true,false,false,false)
  function task(args){return tool('team_task',args)}
  const card=task({action:'create',size:'large',title:'Review parser','acceptance':'Valid inputs accepted'})
  assert.equal(card.role,'analyst')
@@ -163,7 +459,7 @@ try{
  const routePrompt=(client,prompt,params={})=>execFileSync(entry.command,['prompt-hook',client],{
   input:JSON.stringify({hook_event_name:'UserPromptSubmit',session_id:'smoke-'+client,turn_id:'t1',cwd:root,prompt,...params}),encoding:'utf8'}).trim()
  for(const client of ['codex','claude']){
-  for(const prompt of ['Hello','Объясни что здесь происходит','Почини баг, но не запускай команду','Fix typo']){
+  for(const prompt of ['Hello','Объясни что здесь происходит','Почини баг, но не запускай команду','Fix typo','Fix the title in sample.ts','Почини заголовок в sample.ts']){
    assert.equal(routePrompt(client,prompt),'')
   }
   assert.equal(routePrompt(client,'Fix bug',{agent_id:'child'}),'')
@@ -199,7 +495,9 @@ try{
  assert.notEqual(spawnSync(entry.command,['team'],{cwd:repo,input:JSON.stringify({action:'list',root:'other'})}).status,0)
  const disabled=await fetch(origin+'/manage',{method:'POST',headers:{Origin:origin,'X-Atlas':'manage','Content-Type':'application/json'},body:JSON.stringify({op:'settings',team:false,model:'e5'})})
  assert.equal((await disabled.json()).ok,true)
- assert.equal(routePrompt('codex','Implement dashboard'),'')
+ const note=JSON.parse(routePrompt('codex','Implement dashboard')).hookSpecificOutput.additionalContext
+ assert.match(note,/^Atlas local matches/)
+ assert.doesNotMatch(note,/team_task|atlas_resume|Atlas routed/)
  assert.doesNotMatch(JSON.stringify((await preStep(request,userChange)).messages.slice(1)),/Atlas routed/)
  assert.equal((await board()).tasks.length,4)
  // The panel switch removes every agent-facing capability and restores it live.

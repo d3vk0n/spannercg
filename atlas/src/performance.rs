@@ -1,4 +1,4 @@
-// Service state lives on the graph thread. Cache only immutable numeric data.
+// Service state lives on the graph thread. Never cache prompts or source bodies.
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
@@ -62,9 +62,11 @@ impl<T: Clone> Lru<T> {
 }
 #[derive(Default)]
 struct Perf {
+    generation: u64,
     tokens: Lru<usize>,
     vectors: Lru<Vec<f32>>,
     ranks: Lru<Rank>,
+    maps: Lru<Option<(Instant, String)>>,
     samples: HashMap<String, VecDeque<u64>>,
     model_us: u64,
     model_calls: u64,
@@ -76,7 +78,9 @@ pub fn configure(mib: u64) {
     let bytes = mib.min(512) as usize * 1048576;
     PERF.with_borrow_mut(|p| {
         p.tokens.limit = bytes / 4;
-        p.ranks.limit = bytes / 4;
+        p.maps.limit = (bytes / 32).min(2 * 1048576);
+        p.ranks.limit = bytes / 4 - p.maps.limit;
+        p.maps.clear();
         p.vectors.limit = bytes / 2;
         p.tokens.clear();
         p.ranks.clear();
@@ -88,9 +92,47 @@ pub fn reset() {
     PERF.with_borrow_mut(|p| *p = Perf::default());
     configure(mib as u64);
 }
-pub fn invalidate() {
-    PERF.with_borrow_mut(|p| p.ranks.clear())
+pub(crate) fn generation() -> u64 {
+    PERF.with_borrow(|p| p.generation)
 }
+pub fn invalidate() {
+    PERF.with_borrow_mut(|p| {
+        p.generation = p.generation.wrapping_add(1);
+        p.ranks.clear();
+        p.maps.clear();
+    })
+}
+// Same invalidation boundary as semantic ranks, including background embeddings.
+// The only cached payload is a bounded list of symbol references.
+pub(crate) fn context_map(
+    root: &str,
+    session: &str,
+    query: &str,
+    build: impl FnOnce() -> Result<Option<String>, String>,
+) -> Result<Option<String>, String> {
+    let key = *blake3::hash(format!("{root}\0{session}\0{query}").as_bytes()).as_bytes();
+    if let Some(text) = PERF.with_borrow_mut(|p| {
+        let maps = &mut p.maps;
+        if let Some((Some((created, _)), stamp, _)) = maps.entries.get(&key)
+            && created.elapsed().as_secs() >= 1800
+        {
+            maps.order.remove(stamp);
+            maps.bytes -= maps.entries.remove(&key).unwrap().2;
+        }
+        maps.get(&key).flatten().map(|(_, text)| text)
+    }) {
+        return Ok(Some(text));
+    }
+    let text = build()?;
+    if let Some(value) = &text {
+        PERF.with_borrow_mut(|p| {
+            p.maps
+                .put(key, Some((Instant::now(), value.clone())), value.len())
+        });
+    }
+    Ok(text)
+}
+
 pub fn tokens(text: &str, compute: impl FnOnce() -> usize) -> usize {
     let key = *blake3::hash(text.as_bytes()).as_bytes();
     if let Some(n) = PERF.with_borrow_mut(|p| p.tokens.get(&key)) {
@@ -162,7 +204,8 @@ pub fn status() -> Value {
             "cache": {
                 "tokens": p.tokens.stats(),
                 "vectors": p.vectors.stats(),
-                "ranking": p.ranks.stats()
+                "ranking": p.ranks.stats(),
+                "maps": p.maps.stats()
             },
             "model_ms": p.model_us / 1000,
             "model_calls": p.model_calls,
@@ -189,4 +232,31 @@ fn eviction() {
     rank("a", "q", true, || panic!()).unwrap();
     invalidate();
     assert!(rank("a", "q", true, || Err("new".into())).is_err());
+}
+
+#[test]
+fn scoped_maps_expire_and_follow_index_invalidation() {
+    configure(1);
+    let load = || Ok(Some("references".to_owned()));
+    let first = context_map("/a", "s", "task", load).unwrap();
+    assert_eq!(context_map("/a", "s", "task", || panic!()).unwrap(), first);
+    for (root, tag, q) in [
+        ("/b", "s", "task"),
+        ("/a", "t", "task"),
+        ("/a", "s", "task2"),
+    ] {
+        assert_eq!(context_map(root, tag, q, || Ok(None)).unwrap(), None);
+    }
+    PERF.with_borrow_mut(|p| {
+        for (v, _, _) in p.maps.entries.values_mut() {
+            v.as_mut().unwrap().0 -= std::time::Duration::from_secs(1801);
+        }
+    });
+    assert_eq!(context_map("/a", "s", "task", || Ok(None)).unwrap(), None);
+    context_map("/a", "s", "task", load).unwrap();
+    invalidate();
+    assert_eq!(context_map("/a", "s", "task", || Ok(None)).unwrap(), None);
+    configure(0);
+    context_map("/a", "s", "task", load).unwrap();
+    assert_eq!(context_map("/a", "s", "task", || Ok(None)).unwrap(), None);
 }

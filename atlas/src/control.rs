@@ -125,6 +125,7 @@ pub fn manage(
             )
             .map_err(|e| e.to_string())?;
             if op == "remove" {
+                app.experiment.splits.clear();
                 app.graphs.remove(&r);
                 let _ = w.unwatch(Path::new(&r));
             } else {
@@ -192,8 +193,18 @@ pub fn manage(
             let rescan = settings()["exclude"] != exclude || settings()["max_kib"] != max_kib;
             write(
                 "./settings.json",
-                &json!({"team":a["team"].as_bool().or(previous["team"].as_bool()).unwrap_or(true),"experimental":a["experimental"].as_bool().or(previous["experimental"].as_bool()).unwrap_or(false),"profile":profile,"cache_mib":cache,"rate":rate,"max_kib":max_kib,"exclude":exclude,"budget":budget,"model":model}),
+                &json!({
+                    "compact_history":a["compact_history"].as_bool().or(previous["compact_history"].as_bool()).unwrap_or(false),
+                    "guard_writes":a["guard_writes"].as_bool().or(previous["guard_writes"].as_bool()).unwrap_or(false),
+                    "snapshots":a["snapshots"].as_bool().or(previous["snapshots"].as_bool()).unwrap_or(false),
+                    "reuse_reads":a["reuse_reads"].as_bool().or(previous["reuse_reads"].as_bool()).unwrap_or(false),
+                    "team":a["team"].as_bool().or(previous["team"].as_bool()).unwrap_or(true),
+                    "experimental":a["experimental"].as_bool().or(previous["experimental"].as_bool()).unwrap_or(false),
+                    "profile":profile,"cache_mib":cache,"rate":rate,"max_kib":max_kib,
+                    "exclude":exclude,"budget":budget,"model":model
+                }),
             )?;
+            app.experiment.splits.clear();
             app.experiment.priority = None;
             crate::performance::configure(cache);
             if let Some(m) = next {
@@ -218,6 +229,7 @@ pub fn manage(
                     fs::remove_file(OFF).map_err(|e| e.to_string())?
                 }
             } else {
+                app.experiment.splits.clear();
                 atomic(Path::new(OFF), b"disabled").map_err(|e| e.to_string())?
             }
         }

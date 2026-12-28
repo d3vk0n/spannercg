@@ -10,13 +10,16 @@ mod search;
 mod session;
 mod setup;
 mod skills;
+mod split;
 mod team;
 #[cfg(unix)]
 use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+mod auto;
 mod index;
 mod mcp;
 mod model;
 mod orchestration;
+mod ptc;
 mod query;
 use index::Graph;
 use notify::Watcher;
@@ -144,6 +147,7 @@ fn main() {
         });
     }
     let mut sys = sysinfo::System::new();
+    let mut hints = routing::Hints::default();
     let mut app = App {
         team: Default::default(),
         experiment: Default::default(),
@@ -280,12 +284,13 @@ fn main() {
             false
         });
         app.sessions.expire();
+        app.experiment.splits.expire();
         // Switched off in the panel: keep the index on disk but do no local inference.
         embed &= control::enabled();
         let event = events.recv_timeout(Duration::from_millis(if embed { 1 } else { 50 }));
         if let Ok(Event::Local(mut stream, m)) = event {
             if m["method"] == "atlas/route" {
-                if let Some(note) = routing::route(&mut app, &m["params"]) {
+                if let Some(note) = hints.route(&mut app, &m["params"]) {
                     let _ = stream.write_all(note.as_bytes());
                 }
             } else if m["method"] == "atlas/brief" {
@@ -295,6 +300,31 @@ fn main() {
             } else if m["method"] == "atlas/team" {
                 if team::event(&mut app, &m["params"]).is_some() {
                     let _ = stream.write_all(b"ok");
+                }
+            } else if m["method"] == "atlas/guard" {
+                let (result, refresh) = split::guard(&mut app, &m["params"]);
+                let _ = stream.write_all(result.as_bytes());
+                if let Some((root, file)) = refresh {
+                    paths_by_root.entry(root.clone()).or_default().insert(file);
+                    dirty.insert(root, Instant::now() - Duration::from_millis(450));
+                }
+            } else if m["method"] == "atlas/split" {
+                if let Some(reply) = split::lookup(&mut app, &m["params"]) {
+                    let _ = write!(stream, "{reply}");
+                }
+            } else if m["method"] == "atlas/reuse" || m["method"] == "atlas/history" {
+                let settings = control::settings();
+                if control::enabled()
+                    && experiment::enabled(&settings)
+                    && let Some(root) = m["params"]["cwd"].as_str().and_then(context::project)
+                    && app.graphs.contains_key(&root)
+                {
+                    if m["method"] == "atlas/history" {
+                        let flags = json!({"reuse":settings["reuse_reads"]==true,"history":settings["compact_history"]==true});
+                        let _ = write!(stream, "{flags}");
+                    } else if settings["reuse_reads"] == true {
+                        let _ = stream.write_all(b"ok");
+                    }
                 }
             } else if m["method"] == "atlas/usage" {
                 let _ = context::usage(&mut app, &m["params"]);

@@ -23,21 +23,31 @@ pub(crate) struct StaleSymbol {
     pub path: String,
     pub name: String,
 }
+// Only open the indexed regular file, never a replacement symlink or an escaped path.
+pub(crate) fn indexed_text(root: &str, file: &str) -> Option<String> {
+    use std::io::Read;
+    let path = Path::new(root).join(file);
+    let canonical = path.canonicalize().ok()?;
+    let meta = canonical.metadata().ok()?;
+    if canonical != path || !canonical.starts_with(root) || !meta.is_file() || meta.len() > 4194304
+    {
+        return None;
+    }
+    let mut text = String::new();
+    let size = fs::File::open(canonical)
+        .ok()?
+        .take(4194305)
+        .read_to_string(&mut text)
+        .ok()?;
+    (size <= 4194304).then_some(text)
+}
+
 fn source(
     root: &str,
     n: &Value,
     check: Option<(&str, &mut Option<StaleSymbol>)>,
 ) -> Result<String, String> {
-    let content = (|| {
-        let path = Path::new(root)
-            .join(n["file"].as_str().unwrap_or(""))
-            .canonicalize()
-            .ok()
-            .filter(|p| {
-                p.starts_with(root) && p.is_file() && p.metadata().is_ok_and(|m| m.len() <= 4194304)
-            })?;
-        fs::read_to_string(path).ok()
-    })();
+    let content = indexed_text(root, n["file"].as_str().unwrap_or(""));
     if let Some((expected, stale)) = check
         && !content
             .as_ref()
@@ -100,7 +110,11 @@ impl App {
         }
         let alternatives_limit = a["_alternatives"].as_u64().unwrap_or(5).clamp(1, 10) as usize;
         let refs_only = tool == "get_task_context" && a["references_only"] == true;
-        let notes = if refs_only {
+        let notes = if refs_only
+            || matches!(
+                tool,
+                "search_code" | "trace_flow" | "get_impact" | "find_tests"
+            ) {
             String::new()
         } else {
             match fs::read_to_string(memory(root)) {
@@ -278,28 +292,37 @@ impl App {
             "trace_flow" => "flow",
             _ => a["mode"].as_str().unwrap_or(""),
         };
-        let mut seen = HashSet::from([id]);
-        let mut frontier = vec![id];
-        let mut rel = vec![];
-        'walk: for depth in 1..=a["depth"]
-            .as_u64()
-            .unwrap_or(if mode.is_empty() { 1 } else { 3 })
-            .clamp(1, 5)
-        {
-            let mut next = vec![];
-            for parent in frontier {
-                for (b, out, k) in g.adjacent(parent, mode) {
-                    if seen.insert(b) {
-                        next.push(b);
-                        rel.push(json!({"via":parent,"out":out,"type":k,"depth":depth,"node":g.nodes[&b]}));
-                        if rel.len() == 150 {
-                            d["truncated"] = json!(true);
-                            break 'walk;
+        let walk = |mode: &str| {
+            let mut truncated = false;
+            let mut seen = HashSet::from([id]);
+            let mut frontier = vec![id];
+            let mut rel = vec![];
+            'walk: for depth in 1..=a["depth"]
+                .as_u64()
+                .unwrap_or(if mode.is_empty() { 1 } else { 3 })
+                .clamp(1, 5)
+            {
+                let mut next = vec![];
+                for parent in frontier {
+                    for (b, out, k) in g.adjacent(parent, mode) {
+                        if seen.insert(b) {
+                            next.push(b);
+                            rel.push(json!({"via":parent,"out":out,"type":k,"depth":depth,"node":g.nodes[&b]}));
+                            if rel.len() == 150 {
+                                truncated = true;
+                                break 'walk;
+                            }
                         }
                     }
                 }
+                frontier = next;
             }
-            frontier = next;
+            (rel, truncated)
+        };
+        let explore = tool == "get_task_context" && a["explore"] == true;
+        let (mut rel, truncated) = walk(if explore { "flow" } else { mode });
+        if truncated {
+            d["truncated"] = json!(true);
         }
         if tool == "find_tests" {
             rel.retain(|l| {
@@ -319,9 +342,36 @@ impl App {
                 }
             }
             let related: Vec<_> = cross.iter().filter(|c| c["file"] == n["file"]).collect();
-            return Ok(
-                json!({"primary":n,"alternatives":alternatives,"dependencies":rel.iter().take(8).collect::<Vec<_>>(),"architecture":fit(&self.tok,&notes,400),"api_links":related,"source":read_source()?}),
-            );
+            let dependencies = if explore {
+                rel.clone()
+            } else {
+                rel.iter().take(8).cloned().collect()
+            };
+            let mut response = json!({"primary":n,"alternatives":alternatives,"dependencies":dependencies,"architecture":fit(&self.tok,&notes,400),"api_links":related,"source":read_source()?});
+            if explore {
+                // Both views share one reverse traversal. Only send references, never caller bodies.
+                let (impact, limited) = walk("impact");
+                let mut tests = vec![];
+                let mut callers = vec![];
+                for link in impact {
+                    let node = &link["node"];
+                    let list = if node["test"] == true
+                        || review::test_path(node["file"].as_str().unwrap_or(""))
+                    {
+                        &mut tests
+                    } else {
+                        &mut callers
+                    };
+                    list.push(json!({"id":node["id"],"name":node["name"],"file":node["file"],"line":node["line"],"depth":link["depth"],"type":link["type"],"via":link["via"]}));
+                }
+                // The outer budget decides how many references are sent.
+                // Keep all direct neighbours here; the 150-node walk limit
+                // is reported by graph_limited.
+                response["graph_limited"] = json!(limited || truncated);
+                response["tests"] = json!(tests);
+                response["callers"] = json!(callers);
+            }
+            return Ok(response);
         }
         if tool == "get_symbol" {
             return Ok(json!({"symbol":n,"source":read_source()?}));

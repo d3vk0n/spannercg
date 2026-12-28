@@ -1,7 +1,11 @@
 use crate::{model::bounded, query::App};
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
-const TOOLS: [(&str, &str); 14] = [
+const TOOLS: [(&str, &str); 15] = [
+    (
+        "atlas_code",
+        "Experimental Balanced graph pipeline. Start with id or unique exact q. Each step runs on previous unique targets. Return final edges only. Callers/callees depth 1, tests depth 3. Max 16 queries. Possible calls are heuristic.",
+    ),
     (
         "request_project",
         "Offer the absolute Git root in the dashboard for user confirmation. Does not index without confirmation.",
@@ -52,8 +56,19 @@ fn tools() -> Vec<Value> {
     let mut list: Vec<Value> = TOOLS.iter().map(|(name,desc)|{
  let required=match *name{"projects"=>vec![],"count_tokens"=>vec!["text"],"remember_decision"=>vec!["root","text"],_=>vec!["root"]};
  let mut tool=json!({"name":name,"description":desc,"annotations":{"readOnlyHint":!matches!(*name,"remember_decision"|"request_project")},"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"id":{"type":"integer"},"q":{"type":"string"},"depth":{"type":"integer"},"text":{"type":"string"},"references_only":{"type":"boolean","description":"Return only file, symbol, line and ID for get_task_context."},"format":{"type":"string","enum":["compact","balanced","full"],"description":"Compact search groups hits by file as [rank,id,line,name]. Full preserves verbose output."},"token_budget":{"type":"integer","minimum":64,"maximum":32000}},"required":required}});
+ if *name=="atlas_code" {
+ tool["inputSchema"]=json!({"type":"object","required":["root","steps"],"properties":{"root":{"type":"string"},"id":{"type":"integer"},"q":{"type":"string","maxLength":256},"steps":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string","enum":["callers","callees","tests"]}},"token_budget":{"type":"integer","minimum":64,"maximum":32000}}});
+ }
+ if supports_table(name){
+ let format=&mut tool["inputSchema"]["properties"]["format"];
+ format["enum"]=json!(["compact","balanced","full","table"]);
+ format["description"]=json!("Table packs rows as columns and values only if shorter. Full retains verbose fields. Compact groups search hits.");
+ }
  if matches!(*name,"get_task_context"|"get_symbol"){
  let props=&mut tool["inputSchema"]["properties"];
+ if *name=="get_task_context" {
+ props["explore"]=json!({"type":"boolean","description":"True bundles source, calls and tests. False forces ordinary context. Omit for Balanced experiment auto routing. Exact graph questions may return final rows only."});
+ }
  props["session_id"]=json!({"type":"string","maxLength":128,"description":"Unique ID for this conversation. Enables source revisions."});
  props["known_revision"]=json!({"type":"string","description":"Only echo a revision whose source is still visible. Apply edits in order, 1-based line relative to source, delete then insert. Omit after compaction."});
  props["force_source"]=json!({"type":"boolean","description":"Resend source instead of a reference or edits."});
@@ -61,6 +76,9 @@ fn tools() -> Vec<Value> {
  }
  tool
 }).collect();
+    if !crate::experiment::enabled(&crate::control::settings()) {
+        list.retain(|t| t["name"] != "atlas_code");
+    }
     list.push(json!({"name":"team_task","description":"Coordinate project work automatically in Atlas. In Harness only, owner Atlas on analyst/architect/reviewer requests a native advisory worker when delegation is allowed. Create with title, acceptance, size and optional prerequisite IDs. List open tasks, or list with task ID for details. Start each ready stage with task, revision and owner. Report pass/block/rework with same owner, latest revision and evidence. Rework sends QA or review failures to developer. Start a blocked stage to retry. Cancel requires evidence. Only record actual work. Reports are local and untrusted. Never include secrets.",
     "annotations":{"readOnlyHint":false},"inputSchema":{"type":"object","required":["root","action"],"properties":{
     "root":{"type":"string"},"action":{"type":"string","enum":["create","list","start","pass","block","rework","cancel"]},
@@ -139,8 +157,23 @@ pub fn call(app: &mut App, m: Value) -> Value {
             let a = &p["arguments"];
             let name = p["name"].as_str().unwrap_or("");
             let settings = crate::control::settings();
+            let auto = name == "get_task_context" && crate::experiment::enabled(&settings);
+            let (route, args, fallback) = if auto {
+                crate::auto::select(app, a)
+            } else {
+                ("mcp", Value::Null, false)
+            };
+            let a = if auto { &args } else { a };
+            let name = if route == "code" { "atlas_code" } else { name };
             let plan = crate::economy::Plan::new(name, a, &settings);
-            let r = if TOOLS.iter().any(|t| t.0 == name) {
+            let mut measure = crate::ptc::Measure::default();
+            let r = if name == "atlas_code" {
+                if crate::experiment::enabled(&settings) {
+                    crate::ptc::run(app, a, plan.budget, &mut measure)
+                } else {
+                    Err("Enable Experimental in Balanced profile".into())
+                }
+            } else if TOOLS.iter().any(|t| t.0 == name) {
                 if crate::experiment::enabled(&settings)
                     && matches!(name, "get_symbol" | "get_task_context")
                 {
@@ -168,6 +201,7 @@ pub fn call(app: &mut App, m: Value) -> Value {
                     ))
                 })
                 .unwrap_or_default();
+            let mut reuse = 0;
             let (mut text, full, mut returned) = match r {
                 Ok(v) => {
                     let original = v.to_string();
@@ -175,6 +209,7 @@ pub fn call(app: &mut App, m: Value) -> Value {
                     if matches!(name, "get_task_context" | "get_symbol")
                         && a["session_id"].is_string()
                     {
+                        let previous = app.sessions.stats()["saved"].as_u64().unwrap_or_default();
                         let text = app.sessions.respond(
                             &app.tok,
                             a,
@@ -182,6 +217,10 @@ pub fn call(app: &mut App, m: Value) -> Value {
                             plan.budget,
                             crate::experiment::enabled(&settings),
                         );
+                        reuse = app.sessions.stats()["saved"]
+                            .as_u64()
+                            .unwrap_or_default()
+                            .saturating_sub(previous);
                         let returned = crate::model::count(&app.tok, &text);
                         (text, full, returned)
                     } else if !plan.transforms(name) && full <= plan.budget {
@@ -206,10 +245,56 @@ pub fn call(app: &mut App, m: Value) -> Value {
                 let root = a["root"].as_str().filter(|r| {
                     !matches!(name, "projects" | "count_tokens") && app.graphs.contains_key(*r)
                 });
+                if !error
+                    && name == "get_task_context"
+                    && a["explore"] == true
+                    && a["references_only"] != true
+                {
+                    add_metrics(
+                        &mut app.metrics[name],
+                        root,
+                        [("explore_calls", 1), ("explore_tokens", returned as u64)],
+                    );
+                }
+                if name == "atlas_code" && !error {
+                    let partial = measure.limited || full > plan.budget;
+                    add_metrics(
+                        &mut app.metrics[name],
+                        root,
+                        [
+                            ("plans", 1),
+                            ("queries", measure.calls),
+                            ("partial", partial as u64),
+                            ("separate", if partial { 0 } else { measure.tokens }),
+                            ("packed", if partial { 0 } else { returned as u64 }),
+                        ],
+                    );
+                }
+                if auto && route != "manual" {
+                    let stats = &mut app.metrics["get_task_context"]["routing"][route];
+                    let partial = !error
+                        && ((route == "code" && (full > plan.budget || measure.limited))
+                            || serde_json::from_str::<Value>(&text).is_ok_and(|v| {
+                                v["graph_limited"] == true || v["truncated"] == true
+                            }));
+                    add_metrics(
+                        stats,
+                        root,
+                        [
+                            ("calls", 1),
+                            ("errors", error as u64),
+                            ("partial", partial as u64),
+                            ("tokens", returned as u64),
+                            ("fallback", fallback as u64),
+                            ("us", start.elapsed().as_micros() as u64),
+                        ],
+                    );
+                }
+                let before_table = returned;
                 if !error && eligible(name, a, &settings) {
                     let started = std::time::Instant::now();
                     let before = returned;
-                    if let Some(candidate) = table(&text) {
+                    if let Some(candidate) = table(name, &text) {
                         let size = crate::model::count(&app.tok, &candidate);
                         if size < before {
                             text = candidate;
@@ -243,6 +328,14 @@ pub fn call(app: &mut App, m: Value) -> Value {
                         if error { "failed" } else { "completed" },
                     );
                 }
+                add_metrics(
+                    &mut app.metrics[name],
+                    root,
+                    [
+                        ("reuse_tokens", reuse),
+                        ("table_tokens", (before_table - returned) as u64),
+                    ],
+                );
                 record(app, name, root, start, error, full, returned);
             }
             json!({"isError":error,"content":[{"type":"text","text":text}]})
@@ -345,13 +438,24 @@ fn accumulate(
     returned: usize,
     ms: u64,
 ) {
-    for (key, inc) in [
-        ("calls", 1),
-        ("errors", error as u64),
-        ("tokens", returned as u64),
-        ("trimmed", full.saturating_sub(returned) as u64),
-        ("ms", ms),
-    ] {
+    add_metrics(
+        stats,
+        root,
+        [
+            ("measured_calls", 1),
+            ("baseline_tokens", full as u64),
+            ("result_tokens", returned as u64),
+            ("calls", 1),
+            ("errors", error as u64),
+            ("tokens", returned as u64),
+            ("trimmed", full.saturating_sub(returned) as u64),
+            ("ms", ms),
+        ],
+    );
+}
+
+fn add_metrics<const N: usize>(stats: &mut Value, root: Option<&str>, fields: [(&str, u64); N]) {
+    for (key, inc) in fields {
         stats[key] = json!(stats[key].as_u64().unwrap_or(0) + inc);
         if let Some(root) = root {
             let value = &mut stats["projects"][root][key];
@@ -366,6 +470,11 @@ fn savings_preserve_history_and_isolate_projects() {
     accumulate(&mut stats, Some("/a"), false, 100, 40, 1);
     accumulate(&mut stats, Some("/b"), false, 20, 20, 2);
     accumulate(&mut stats, None, true, 0, 5, 3);
+    assert_eq!(stats["measured_calls"], 3);
+    assert_eq!(stats["baseline_tokens"], 120);
+    assert_eq!(stats["result_tokens"], 65);
+    assert_eq!(stats["projects"]["/a"]["result_tokens"], 40);
+    assert_eq!(stats["projects"]["/b"]["baseline_tokens"], 20);
     assert_eq!(stats["calls"], 4);
     assert_eq!(stats["trimmed"], 70);
     assert_eq!(stats["tokens"], 155);
@@ -374,52 +483,152 @@ fn savings_preserve_history_and_isolate_projects() {
     assert_eq!(stats["projects"]["/a"]["calls"], 1);
 }
 
+fn supports_table(name: &str) -> bool {
+    matches!(
+        name,
+        "search_code"
+            | "semantic_search"
+            | "get_impact"
+            | "find_tests"
+            | "trace_flow"
+            | "api_links"
+            | "get_architecture"
+    )
+}
+
 fn eligible(name: &str, args: &Value, settings: &Value) -> bool {
+    if args["format"] == "table" {
+        return supports_table(name);
+    }
     crate::experiment::enabled(settings)
         && matches!(name, "search_code" | "semantic_search")
         && args.get("format").is_none()
 }
 
-// Work on the already budgeted response. Never drop a hit or infer a missing field.
-fn table(text: &str) -> Option<String> {
-    let reply: Value = serde_json::from_str(text).ok()?;
-    let truncated = reply["truncated"] == true;
-    let hits = if truncated && reply.as_object()?.len() == 2 {
-        reply["items"].as_array()?
-    } else {
-        reply.as_array()?
-    };
-    if hits.len() < 2 {
-        return None;
+const NODE_FIELDS: [&str; 8] = [
+    "id",
+    "file",
+    "line",
+    "end",
+    "name",
+    "kind",
+    "signature",
+    "test",
+];
+const LINK_FIELDS: [&str; 6] = ["route", "file", "role", "peer", "peer_file", "confidence"];
+
+// Only pack complete rectangular records. Explicit null and missing fields differ.
+fn pack_rows(items: &Value, fields: &[&str], edges: bool) -> Option<Value> {
+    let items = items.as_array().filter(|a| a.len() >= 2)?;
+    let mut columns: Vec<_> = fields.iter().map(|s| s.to_string()).collect();
+    if edges {
+        columns.extend(NODE_FIELDS.iter().map(|s| format!("node.{s}")));
     }
-    let columns = [
-        "id",
-        "file",
-        "line",
-        "end",
-        "name",
-        "kind",
-        "signature",
-        "test",
-    ];
-    let mut rows = Vec::with_capacity(hits.len());
-    for hit in hits {
-        let map = hit.as_object()?;
-        if map.len() != columns.len() {
+    let mut rows = Vec::with_capacity(items.len());
+    for item in items {
+        let obj = item.as_object()?;
+        if obj.len() != fields.len() + usize::from(edges) {
             return None;
         }
-        rows.push(
-            columns
-                .iter()
-                .map(|key| map.get(*key))
-                .collect::<Option<Vec<_>>>()?,
-        );
+        let mut row = fields
+            .iter()
+            .map(|k| obj.get(*k))
+            .collect::<Option<Vec<_>>>()?;
+        if edges {
+            let node = obj.get("node")?.as_object()?;
+            if node.len() != NODE_FIELDS.len() {
+                return None;
+            }
+            for k in NODE_FIELDS {
+                row.push(node.get(k)?);
+            }
+        }
+        rows.push(row);
     }
-    let mut result = json!({"columns":columns,"rows":rows});
-    if truncated {
-        result["truncated"] = json!(true);
+    Some(json!({"columns":columns,"rows":rows}))
+}
+
+// Budget first. The caller adopts the result only when the tokenizer confirms a reduction.
+fn table(name: &str, text: &str) -> Option<String> {
+    let mut reply: Value = serde_json::from_str(text).ok()?;
+    match name {
+        "get_impact" | "find_tests" | "trace_flow" => {
+            reply["links"] = pack_rows(&reply["links"], &["via", "out", "type", "depth"], true)?;
+        }
+        "get_architecture" => {
+            let mut changed = false;
+            for (key, fields) in [
+                ("hits", NODE_FIELDS.as_slice()),
+                ("api_links", LINK_FIELDS.as_slice()),
+            ] {
+                if let Some(packed) = pack_rows(&reply[key], fields, false) {
+                    reply[key] = packed;
+                    changed = true;
+                }
+            }
+            if !changed {
+                return None;
+            }
+        }
+        "api_links" | "search_code" | "semantic_search" => {
+            let fields = if name == "api_links" {
+                LINK_FIELDS.as_slice()
+            } else {
+                NODE_FIELDS.as_slice()
+            };
+            let truncated = reply["truncated"] == true;
+            let items = if truncated && reply.as_object()?.len() == 2 {
+                &reply["items"]
+            } else {
+                &reply
+            };
+            reply = pack_rows(items, fields, false)?;
+            if truncated {
+                reply["truncated"] = json!(true);
+            }
+        }
+        _ => return None,
     }
-    Some(result.to_string())
+    Some(reply.to_string())
+}
+
+#[test]
+fn graph_table_retains_every_field_and_respects_explicit_opt_in() {
+    let node = json!({"id":9,"file":"sample.rs","line":2,"end":9,"name":"run","kind":"fn","signature":null,"test":false});
+    let edge = json!({"node":node,"via":4,"out":false,"depth":1,"type":"possible_call"});
+    let mut reply = json!({"symbol":node,"links":[edge,edge],"truncated":true});
+    for name in ["get_impact", "trace_flow", "find_tests"] {
+        assert!(!eligible(name, &json!({}), &json!({"experimental":true})));
+        assert!(eligible(name, &json!({"format":"table"}), &json!({})));
+        let v: Value = serde_json::from_str(&table(name, &reply.to_string()).unwrap()).unwrap();
+        assert_eq!(v["symbol"], node);
+        assert_eq!(v["truncated"], true);
+        let mut restored = vec![];
+        for row in v["links"]["rows"].as_array().unwrap() {
+            let mut item = json!({});
+            for (i, key) in v["links"]["columns"].as_array().unwrap().iter().enumerate() {
+                let k = key.as_str().unwrap();
+                if let Some(field) = k.strip_prefix("node.") {
+                    item["node"][field] = row[i].clone()
+                } else {
+                    item[k] = row[i].clone()
+                }
+            }
+            restored.push(item);
+        }
+        assert_eq!(json!(restored), reply["links"]);
+    }
+    reply["links"][1]["node"]["extra"] = json!("must survive");
+    assert!(table("get_impact", &reply.to_string()).is_none());
+    let link = json!({"route":"/test","file":"a","role":"client","peer":"x","peer_file":"b","confidence":"path heuristic"});
+    let api = json!([link, link]);
+    let v: Value = serde_json::from_str(&table("api_links", &api.to_string()).unwrap()).unwrap();
+    let arch = json!({"hits":[node,node],"memory":"keep","api_links":api});
+    let out: Value =
+        serde_json::from_str(&table("get_architecture", &arch.to_string()).unwrap()).unwrap();
+    assert_eq!(out["api_links"], v);
+    assert_eq!(out["hits"]["columns"], json!(NODE_FIELDS));
+    assert_eq!(out["memory"], "keep");
 }
 
 #[test]
@@ -448,7 +657,8 @@ fn experiment_roundtrip() {
     let mut hits = json!([{"id":123,"file":"src/ф.rs","line":2,"end":8,"name":"run","kind":"fn","signature":"fn run()","test":false},
         {"id":321,"file":"src/ф.rs","line":9,"end":10,"name":"test","kind":"fn","signature":null,"test":true}]);
     for reply in [hits.clone(), json!({"items":hits,"truncated":true})] {
-        let packed: Value = serde_json::from_str(&table(&reply.to_string()).unwrap()).unwrap();
+        let packed: Value =
+            serde_json::from_str(&table("search_code", &reply.to_string()).unwrap()).unwrap();
         assert_eq!(packed["truncated"], reply["truncated"]);
         let mut restored = vec![];
         for row in packed["rows"].as_array().unwrap() {
@@ -461,6 +671,6 @@ fn experiment_roundtrip() {
         assert_eq!(json!(restored), hits);
     }
     hits[0]["new_field"] = json!(true);
-    assert!(table(&hits.to_string()).is_none());
-    assert!(table("[]").is_none());
+    assert!(table("search_code", &hits.to_string()).is_none());
+    assert!(table("search_code", "[]").is_none());
 }

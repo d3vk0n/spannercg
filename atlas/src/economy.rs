@@ -37,6 +37,10 @@ fn intent(q: &str) -> Intent {
     }
 }
 
+pub(crate) fn needs_graph(q: &str) -> bool {
+    matches!(intent(q), Intent::Fix | Intent::Refactor)
+}
+
 pub struct Plan {
     pub budget: usize,
     pub args: Value,
@@ -59,7 +63,11 @@ impl Plan {
             && tool == "get_task_context"
             && a["references_only"] != true
             && a["force_source"] != true;
-        let intent = intent(a["q"].as_str().unwrap_or(""));
+        let intent = if tool == "get_task_context" && a["explore"] == true {
+            Intent::General
+        } else {
+            intent(a["q"].as_str().unwrap_or(""))
+        };
         let mut args = a.clone();
         let (cap, alternatives, depth) = if compact {
             (1000, 2, 1)

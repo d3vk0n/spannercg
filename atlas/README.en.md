@@ -1,4 +1,4 @@
-# Atlas 0.9.2 · Local code graph and shared orchestrator for AI agents
+# Atlas 0.9.3 · Local code graph and shared orchestrator for AI agents
 
 [Русский](README.md) · **English**
 
@@ -28,17 +28,17 @@ Check **Statistics** for activity. In the graph, search by meaning or symbol nam
 
 ## Install from an archive on Apple Silicon
 
-Download the [Atlas release](https://github.com/d3vk0n/spannercg/releases/tag/atlas-0.9.2) for your platform and verify it against SHA256SUMS. For Apple Silicon, run these commands in the download directory.
+Download the [Atlas release](https://github.com/d3vk0n/spannercg/releases/tag/atlas-0.9.3) for your platform and verify it against SHA256SUMS. For Apple Silicon, run these commands in the download directory.
 
 ```sh
-tar -xzf atlas-0.9.2-darwin-arm64.tar.gz
+tar -xzf atlas-0.9.3-darwin-arm64.tar.gz
 ./atlas install
 ```
 
 For the multi-platform npm archive, use Node.js 22.19+ and npm.
 
 ```sh
-npx --yes --package=./dsh-atlas-local-0.9.2.tgz atlas install
+npx --yes --package=./dsh-atlas-local-0.9.3.tgz atlas install
 ```
 
 Both commands install the standalone service. Choose one installation method. Models download separately.
@@ -174,7 +174,7 @@ Run from the atlas directory. Packaging requires Node.js.
 cargo build --release --locked
 cargo test --release --locked --bin atlas-local
 node scripts/pack.mjs
-node scripts/plugin-smoke.mjs dist/dsh-atlas-local-0.9.2.tgz
+node scripts/plugin-smoke.mjs dist/dsh-atlas-local-0.9.3.tgz
 ```
 
 For the Unix persistence test, run `target/release/atlas-local assets` before `cargo test --release --locked`. Pass a directory holding `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64` and `win32-x64.exe` to `node scripts/pack.mjs` to embed all five binaries in the bundle; without an argument the bundle carries the current platform only. Public macOS builds set `RUSTFLAGS="--remap-path-prefix=$HOME/.cargo/registry=/crates --remap-path-prefix=$HOME/.rustup=/rustup --remap-path-prefix=$PWD=/src --remap-path-prefix=$HOME=/home/user"` and finish with `strip -x -S`, so released binaries carry no paths from the build machine — `LC_ALL=C grep -ac "/Users/<login>"` on an unpacked binary must print 0. Linux and Windows are built inside a container, where such paths never appear. The [packaging workflow](../.github/workflows/atlas.yml) builds and tests the same artifacts on native macOS, Linux and Windows runners whenever GitHub Actions is available for the account. Otherwise the release is assembled on one machine: macOS natively, Linux arm64 built and tested inside a `rust:bookworm` container, and Linux x64 plus Windows x64 cross-compiled in the same container. `scripts/publish-release.mjs --tag atlas-<version> --name "Atlas <version>" --body NOTES.md --assets …` creates the release and uploads archives with SHA256SUMS. See [catalog.rs](src/catalog.rs), [setup.rs](src/setup.rs) and [assets.sha256](assets.sha256) for asset versions and checksums.
