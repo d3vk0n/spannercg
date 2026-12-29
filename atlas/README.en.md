@@ -87,7 +87,7 @@ On Unix, use `~/.local/bin/atlas` if the command is missing from PATH. On Window
 | `atlas disconnect codex` | Remove the integration |
 | `atlas uninstall` | Remove managed integrations and autostart while keeping data |
 
-Use `install --no-dsh` to skip Harness setup. Codex and Claude Code require their CLI on the service PATH.
+Use `install --no-dsh` to skip Harness setup. Codex and Claude Code require their CLI on the service PATH. For OpenCode on Windows (MCP launcher, skills, logon watchdog and workspace auto-register), see [scripts/opencode/README.en.md](scripts/opencode/README.en.md).
 
 To upgrade from 0.4.x / 0.5.x, run `./atlas update` from the new native archive and restart Harness. For source builds, run `./target/release/atlas-local update` after rebuilding. Bundle users should update through Harness. Version 0.6.0 sends requests directly to Rust over a local socket and computes E5 and Jina query embeddings in parallel.
 
